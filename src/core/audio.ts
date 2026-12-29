@@ -1,0 +1,276 @@
+import type { ShotType, SurfaceId, TimingQuality } from '../types/game';
+
+/**
+ * Interfaz preparada para acoplar un motor de audio con samples CC0 (ej. Howler.js)
+ * sin modificar el resto del juego.
+ */
+export interface AudioBackendAdapter {
+  playHit(shot: ShotType, quality: TimingQuality, power: number): void;
+  playBounce(surface: SurfaceId, speed: number): void;
+  playNet(): void;
+  playCall(type: 'in' | 'out' | 'ace' | 'win' | 'lose' | 'whistle'): void;
+  playCrowdReaction(intensity: number): void;
+  playUiClick(kind: 'click' | 'hover' | 'confirm' | 'error'): void;
+  setVolumes(master: number, sfx: number, crowd: number, ui: number, muted: boolean): void;
+}
+
+export class ProceduralAudioEngine implements AudioBackendAdapter {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private crowdGain: GainNode | null = null;
+  private uiGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private externalAdapter: AudioBackendAdapter | null = null;
+
+  private masterVol = 0.72;
+  private sfxVol = 0.85;
+  private crowdVol = 0.55;
+  private uiVol = 0.6;
+  private muted = false;
+
+  attachExternalAdapter(adapter: AudioBackendAdapter | null): void {
+    this.externalAdapter = adapter;
+    adapter?.setVolumes(this.masterVol, this.sfxVol, this.crowdVol, this.uiVol, this.muted);
+  }
+
+  unlock(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.ctx) {
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) return;
+      this.ctx = new AudioCtor();
+      this.masterGain = this.ctx.createGain();
+      this.sfxGain = this.ctx.createGain();
+      this.crowdGain = this.ctx.createGain();
+      this.uiGain = this.ctx.createGain();
+
+      this.sfxGain.connect(this.masterGain);
+      this.crowdGain.connect(this.masterGain);
+      this.uiGain.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+
+      const sampleRate = this.ctx.sampleRate;
+      const len = sampleRate * 1.5;
+      const buf = this.ctx.createBuffer(1, len, sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i += 1) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buf;
+      this.applyVolumes();
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => undefined);
+    }
+  }
+
+  setVolumes(master: number, sfx: number, crowd: number, ui: number, muted: boolean): void {
+    this.masterVol = Math.max(0, Math.min(1, Number.isFinite(master) ? master : 0.7));
+    this.sfxVol = Math.max(0, Math.min(1, Number.isFinite(sfx) ? sfx : 0.8));
+    this.crowdVol = Math.max(0, Math.min(1, Number.isFinite(crowd) ? crowd : 0.55));
+    this.uiVol = Math.max(0, Math.min(1, Number.isFinite(ui) ? ui : 0.6));
+    this.muted = Boolean(muted);
+    this.applyVolumes();
+    this.externalAdapter?.setVolumes(
+      this.masterVol,
+      this.sfxVol,
+      this.crowdVol,
+      this.uiVol,
+      this.muted,
+    );
+  }
+
+  private applyVolumes(): void {
+    if (!this.ctx || !this.masterGain || !this.sfxGain || !this.crowdGain || !this.uiGain) return;
+    const now = this.ctx.currentTime;
+    this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVol, now, 0.02);
+    this.sfxGain.gain.setTargetAtTime(this.sfxVol, now, 0.02);
+    this.crowdGain.gain.setTargetAtTime(this.crowdVol, now, 0.02);
+    this.uiGain.gain.setTargetAtTime(this.uiVol, now, 0.02);
+  }
+
+  playHit(shot: ShotType, quality: TimingQuality, power = 0.8): void {
+    this.externalAdapter?.playHit(shot, quality, power);
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+
+    const now = this.ctx.currentTime;
+    const p = Math.max(0.3, Math.min(1.4, power));
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+
+    const baseFreq =
+      shot === 'smash' || shot === 'special'
+        ? 195
+        : shot === 'drop' || shot === 'lob'
+          ? 340
+          : shot === 'slice'
+            ? 290
+            : 245;
+
+    osc.type = shot === 'special' ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(baseFreq * (quality === 'perfect' ? 1.24 : 1), now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(shot === 'special' ? 1900 : 1200, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.34 * p, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.12);
+
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const nf = this.ctx.createBiquadFilter();
+      nf.type = 'highpass';
+      nf.frequency.setValueAtTime(shot === 'slice' ? 2400 : 1500, now);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.16 * p, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + (shot === 'slice' ? 0.12 : 0.06));
+      n.connect(nf);
+      nf.connect(ng);
+      ng.connect(this.sfxGain);
+      n.start(now);
+      n.stop(now + 0.13);
+    }
+
+    if (quality === 'perfect' || shot === 'special') {
+      const chime = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      chime.type = 'sine';
+      chime.frequency.setValueAtTime(shot === 'special' ? 740 : 620, now);
+      chime.frequency.exponentialRampToValueAtTime(shot === 'special' ? 1180 : 940, now + 0.12);
+      cg.gain.setValueAtTime(0.12, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      chime.connect(cg);
+      cg.connect(this.sfxGain);
+      chime.start(now);
+      chime.stop(now + 0.19);
+    }
+  }
+
+  playBounce(surface: SurfaceId, speed = 12): void {
+    this.externalAdapter?.playBounce(surface, speed);
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+
+    const now = this.ctx.currentTime;
+    const amp = Math.max(0.08, Math.min(0.28, speed / 55));
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    const startFreq = surface === 'dura' ? 185 : surface === 'tierra' ? 132 : 112;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.065);
+    gain.gain.setValueAtTime(amp, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  playNet(): void {
+    this.externalAdapter?.playNet();
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(620, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    n.connect(f);
+    f.connect(g);
+    g.connect(this.sfxGain);
+    n.start(now);
+    n.stop(now + 0.15);
+  }
+
+  playCall(type: 'in' | 'out' | 'ace' | 'win' | 'lose' | 'whistle'): void {
+    this.externalAdapter?.playCall(type);
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes: number[] =
+      type === 'ace'
+        ? [523, 659, 784]
+        : type === 'win'
+          ? [523, 659, 784, 1046]
+          : type === 'lose'
+            ? [320, 260, 200]
+            : type === 'out'
+              ? [280, 210]
+              : type === 'in'
+                ? [580, 720]
+                : [880];
+
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type === 'out' || type === 'lose' ? 'sawtooth' : 'triangle';
+      const t = now + idx * 0.08;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  playCrowdReaction(intensity = 0.6): void {
+    this.externalAdapter?.playCrowdReaction(intensity);
+    if (!this.ctx || !this.crowdGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const level = Math.max(0.1, Math.min(1, intensity));
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(750 + level * 420, now);
+    f.Q.setValueAtTime(0.85, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24 * level, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.55 + level * 0.75);
+    n.connect(f);
+    f.connect(g);
+    g.connect(this.crowdGain);
+    n.start(now);
+    n.stop(now + 1.35);
+  }
+
+  playUiClick(kind: 'click' | 'hover' | 'confirm' | 'error' = 'click'): void {
+    this.externalAdapter?.playUiClick(kind);
+    if (!this.ctx || !this.uiGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const freq =
+      kind === 'confirm' ? 760 : kind === 'error' ? 190 : kind === 'hover' ? 420 : 560;
+    osc.type = kind === 'error' ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    if (kind === 'confirm') osc.frequency.exponentialRampToValueAtTime(980, now + 0.07);
+    g.gain.setValueAtTime(kind === 'hover' ? 0.03 : 0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (kind === 'hover' ? 0.035 : 0.085));
+    osc.connect(g);
+    g.connect(this.uiGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+}

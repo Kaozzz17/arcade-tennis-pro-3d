@@ -1,0 +1,50 @@
+{
+  "name": "arcade-tennis-pro-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Juego de tenis arcade 3D con Three.js, física determinista Magnus, IA táctica y Modo Carrera Top 100 ATP.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:single": "node -e \"process.env.SINGLE_FILE='true'; require('child_process').execSync('npx vite build', { stdio: 'inherit', env: process.env })\"",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "lint:fix": "eslint src tests --fix",
+    "format": "prettier --write \"src/**/*.{ts,css}\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.{ts,css}\" \"tests/**/*.ts\"",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "tennis",
+    "threejs",
+    "typescript",
+    "vite",
+    "webgl",
+    "arcade-game",
+    "github-pages"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^6.0.1",
+    "@fontsource/rajdhani": "^6.0.0",
+    "lucide": "^1.96.0",
+    "three": "^0.188.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}
