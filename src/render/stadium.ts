@@ -15,6 +15,9 @@ export class StadiumBuilder {
   private courtTexture: THREE.CanvasTexture;
   private ledTexture: THREE.CanvasTexture;
   private ledMat: THREE.MeshStandardMaterial;
+  private readonly gradaTrimMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+  });
   private crowdMesh: THREE.InstancedMesh;
   private crowdBasePositions: Array<{ x: number; y: number; z: number; phase: number; speed: number }> = [];
   private currentSurface: SurfaceId;
@@ -22,6 +25,9 @@ export class StadiumBuilder {
 
   constructor(surface: SurfaceId) {
     this.currentSurface = surface;
+    this.gradaTrimMat.color.setHex(
+      surface === 'tierra' ? 0xff9148 : surface === 'hierba' ? 0x73f59b : 0x38bdf8,
+    );
 
     const totalW = (COURT.DOUBLES_HALF_X + COURT.RUNOFF_X) * 2;
     const totalL = (COURT.HALF_Y + COURT.RUNOFF_Y) * 2;
@@ -95,6 +101,20 @@ export class StadiumBuilder {
       const fMesh = new THREE.Mesh(farStand, standMat);
       fMesh.position.set(0, h / 2, -totalL / 2 - offset);
       this.root.add(fMesh);
+
+      // Filetes de luz procedurales que separan visualmente los niveles de grada.
+      const trimY = h + 0.035;
+      const sideTrimGeo = new THREE.BoxGeometry(0.055, 0.07, totalL + 8 + tier * 2);
+      const leftTrim = new THREE.Mesh(sideTrimGeo, this.gradaTrimMat);
+      leftTrim.position.set(-totalW / 2 - offset + 0.88, trimY, 0);
+      const rightTrim = new THREE.Mesh(sideTrimGeo, this.gradaTrimMat);
+      rightTrim.position.set(totalW / 2 + offset - 0.88, trimY, 0);
+      const farTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(totalW + 10 + tier * 4, 0.07, 0.055),
+        this.gradaTrimMat,
+      );
+      farTrim.position.set(0, trimY, -totalL / 2 - offset + 0.88);
+      this.root.add(leftTrim, rightTrim, farTrim);
     }
 
     // Instanced animated crowd (voxel cubes)
@@ -236,6 +256,9 @@ export class StadiumBuilder {
   setSurface(surface: SurfaceId): void {
     if (surface === this.currentSurface) return;
     this.currentSurface = surface;
+    this.gradaTrimMat.color.setHex(
+      surface === 'tierra' ? 0xff9148 : surface === 'hierba' ? 0x73f59b : 0x38bdf8,
+    );
 
     const oldCourt = this.courtTexture;
     this.courtTexture = createCourtTexture(surface);
@@ -284,5 +307,6 @@ export class StadiumBuilder {
     this.courtTexture.dispose();
     this.ledTexture.dispose();
     this.liveScoreboard.dispose();
+    this.gradaTrimMat.dispose();
   }
 }

@@ -294,22 +294,22 @@ export class ScreenManager {
     this.root.innerHTML = `
       <div class="menu-backdrop hero-mode">
         <div class="hero-stack">
-          <div class="hero-eyebrow">● LIVE 3D STADIUM · DEMO EN VIVO</div>
+          <div class="hero-eyebrow">CIRCUITO ATP · TEMPORADA EN JUEGO</div>
           <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO 3D</span></h1>
           <p class="hero-subtitle">
-            Física determinista Magnus, Timing Meter TopSpin, Ojo de Halcón 3D y Modo Carrera Top 250 ATP a 60 FPS en el navegador.
+            Entra a pista. Lee el bote, elige el efecto y juega cada punto con tus propias manos.
           </p>
           <div class="hero-actions">
-            <button type="button" class="btn btn-primary btn-lg" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
-              ${hasCareer ? `Continuar Carrera (#${p?.rank ?? 250})` : 'Nueva Carrera Top 250'}
+            <button type="button" class="btn btn-primary btn-lg" data-nav="rapido">Jugar rápido</button>
+            <button type="button" class="btn btn-lg" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
+              ${hasCareer ? `Carrera · #${p?.rank ?? 250}` : 'Crear carrera'}
             </button>
-            <button type="button" class="btn btn-lg" data-nav="rapido">Partido Rápido</button>
             <button type="button" class="btn btn-cyan" data-nav="multijugador">Multijugador</button>
-            <button type="button" class="btn" data-nav="entrenar">Minijuegos World Tour</button>
-            <button type="button" class="btn" data-nav="como_jugar">Cómo Jugar</button>
+            <button type="button" class="btn" data-nav="como_jugar">Controles y tutorial</button>
           </div>
           <div class="hero-footer-links">
             <button type="button" class="btn btn-sm" data-nav="ajustes">Ajustes</button>
+            <button type="button" class="btn btn-sm" data-nav="entrenar">Entrenamiento</button>
             ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="ranking">Ranking ATP</button>` : ''}
             ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="crear_jugador">Nuevo Jugador</button>` : ''}
           </div>
@@ -1315,7 +1315,10 @@ export class ScreenManager {
                 <label>Cámara por defecto</label>
                 <div class="segmented">
                   ${(['pro', 'broadcast', 'low'] as CameraMode[])
-                    .map((cam) => `<button type="button" class="seg-btn ${st.camera === cam ? 'active' : ''}" data-cam="${cam}">${cam === 'pro' ? 'Pro' : cam === 'broadcast' ? 'Estadio TV' : 'Acción Baja'}</button>`)
+                    .map(
+                      (cam) =>
+                        `<button type="button" class="seg-btn ${st.camera === cam ? 'active' : ''}" data-cam="${cam}">${cam === 'pro' ? 'Broadcast' : cam === 'broadcast' ? 'Táctica alta' : 'Cercana'}</button>`,
+                    )
                     .join('')}
                 </div>
               </div>

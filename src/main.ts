@@ -1482,15 +1482,11 @@ class ArcadeTennisApp {
       if (this.activeMatch) {
         const partidoActual = this.activeMatch;
         this.renderer.render(partidoActual, dt, false);
-        const humano = partidoActual.getHumanActor() ?? partidoActual.actors[0];
-        const humanScreen = humano
-          ? this.renderer.projectToScreen(humano.x, 2.55, humano.y)
-          : null;
         this.hud.update(partidoActual, dt, {
           muted: this.settings.muted,
           camera: this.settings.camera,
-          gamepadConnected: padInput.gamepadConnected,
-          humanScreen,
+          mandoConectado: padInput.gamepadConnected,
+          nombreMando: padInput.gamepadName,
         });
       } else {
         this.renderer.render(this.demoMatch, dt, true);

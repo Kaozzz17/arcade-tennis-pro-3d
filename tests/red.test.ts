@@ -539,22 +539,31 @@ describe('Entrada remota del Invitado en el motor autoritativo', () => {
 });
 
 class FakeRTCPeerConnection {
+  static ultimoCanal: RTCDataChannel | null = null;
+  static mensajesEnviados: string[] = [];
+
   iceGatheringState: RTCIceGatheringState = 'complete';
   iceConnectionState: RTCIceConnectionState = 'new';
   connectionState: RTCPeerConnectionState = 'new';
   localDescription: RTCSessionDescriptionInit | null = null;
 
   createDataChannel(): RTCDataChannel {
+    FakeRTCPeerConnection.mensajesEnviados = [];
     const canal = {
       readyState: 'connecting' as RTCDataChannelState,
       onopen: null,
       onclose: null,
       onerror: null,
       onmessage: null,
-      close: (): void => undefined,
-      send: (): void => undefined,
+      close: (): void => {
+        canal.readyState = 'closed';
+      },
+      send: (mensaje: string): void => {
+        FakeRTCPeerConnection.mensajesEnviados.push(mensaje);
+      },
     };
-    return canal as unknown as RTCDataChannel;
+    FakeRTCPeerConnection.ultimoCanal = canal as unknown as RTCDataChannel;
+    return FakeRTCPeerConnection.ultimoCanal;
   }
 
   async createOffer(): Promise<RTCSessionDescriptionInit> {
@@ -603,6 +612,73 @@ function conPeerSimulado<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 describe('Cliente P2P con WebRTC simulado', () => {
+  it('conecta Host, intercambia saludos/ping e informa la desconexión del Invitado', async () => {
+    await conPeerSimulado(async () => {
+      const recibidos: MensajeRed[] = [];
+      const estados: string[] = [];
+      const cliente = new ClienteRedP2P(
+        {
+          onMensaje: (mensaje) => recibidos.push(mensaje),
+          onEstado: (estado) => estados.push(estado.estado),
+        },
+        { intervaloPingMs: 60_000, conexionTimeoutMs: 60_000 },
+      );
+      const invitacion = await cliente.crearSalaHost('HOST', makeSala());
+      expect(decodificarCodigoSala(invitacion).tipo).toBe('offer');
+      expect(cliente.obtenerEstado().estado).toBe('esperando_respuesta');
+
+      const respuesta = codificarCodigoSala({
+        tipo: 'answer',
+        sdp: 'v=0\r\na=answer\r\n',
+      });
+      await cliente.conectarRespuestaHost(respuesta);
+      expect(cliente.obtenerEstado().estado).toBe('conectando');
+
+      const canal = FakeRTCPeerConnection.ultimoCanal;
+      expect(canal).not.toBeNull();
+      if (!canal) throw new Error('El Host no creó un canal de datos.');
+      Object.defineProperty(canal, 'readyState', { configurable: true, value: 'open' });
+      canal.onopen?.(new Event('open'));
+      expect(cliente.obtenerEstado().estado).toBe('conectado');
+      const mensajesIniciales = FakeRTCPeerConnection.mensajesEnviados.map((texto) =>
+        JSON.parse(texto),
+      );
+      expect(mensajesIniciales.map((mensaje: { tipo: string }) => mensaje.tipo)).toEqual([
+        'ping',
+        'hola',
+        'config_sala',
+      ]);
+      expect(mensajesIniciales[1]).toEqual({ tipo: 'hola', nombre: 'HOST', version: 1 });
+      expect(mensajesIniciales[2]).toEqual({ tipo: 'config_sala', ...makeSala() });
+
+      canal.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({ tipo: 'ping', tiempo: 1234 }),
+        }),
+      );
+      expect(JSON.parse(FakeRTCPeerConnection.mensajesEnviados.at(-1) ?? '{}')).toEqual({
+        tipo: 'pong',
+        tiempo: 1234,
+      });
+
+      const inputRemoto: MensajeRed = {
+        tipo: 'input_jugador',
+        secuencia: 1,
+        input: makeInput({ moveX: -1, topspinReleased: true }),
+      };
+      canal.onmessage?.(
+        new MessageEvent('message', { data: JSON.stringify(inputRemoto) }),
+      );
+      expect(recibidos).toContainEqual(inputRemoto);
+
+      canal.onclose?.(new Event('close'));
+      expect(cliente.obtenerEstado().estado).toBe('error');
+      expect(cliente.obtenerEstado().rivalConectado).toBe(false);
+      expect(estados).toContain('conectado');
+      cliente.desconectar();
+    });
+  });
+
   it('el Invitado genera su código de respuesta y lo expone en el estado', async () => {
     await conPeerSimulado(async () => {
       const cliente = new ClienteRedP2P();

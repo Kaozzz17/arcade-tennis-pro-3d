@@ -25,6 +25,7 @@ import type {
 } from '../types/game';
 import { clamp, decideAIAction, getMobilityFactor, getPrecisionFactor } from './ia';
 import { solveBallisticShot, stepBallPhysics } from './physics';
+import { resolverTipoSaque } from './saque';
 import {
   evaluarTiming,
   valorRepresentativoTiming,
@@ -612,26 +613,21 @@ export class TennisMatch {
         control.topspinReleased ||
         control.sliceReleased ||
         control.lobReleased;
+      const serveType = resolverTipoSaque(control);
       if (soltado) {
-        const serveType: ShotType = control.topspinReleased
-          ? 'topspin'
-          : control.sliceReleased || control.lobReleased
-            ? 'slice'
-            : 'flat';
         this.serveTossActive = false;
         this.serveTossTime = 0;
         this.executeServe(server, serveType, vistaTiming.calidad, valor);
         return;
       }
 
-      if (t > SAQUE.DURACION_MAX_TOSQUISTA) {
-        // Lanzamiento perdido por no soltar a tiempo: cuenta como falta.
+      if (t >= SAQUE.TIEMPO_APEX) {
+        // Si el jugador no suelta, el cierre completa el saque automáticamente.
+        // Se clasifica como tardío para que esperar no conceda un timing perfecto gratis.
         this.serveTossActive = false;
         this.serveTossTime = 0;
-        this.ball.z = SAQUE.ALTURA_MANO;
-        this.timingHud.visible = false;
-        this.emit({ type: 'call', label: 'LANZAMIENTO PERDIDO', sub: 'Suelta antes de que caiga' });
-        this.handleServeFault(false);
+        const valorCierre = Math.min(1, vistaTiming.radioBueno + 0.08);
+        this.executeServe(server, serveType, 'tarde', valorCierre);
       }
     } else {
       this.timingHud.visible = false;

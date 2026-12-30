@@ -807,3 +807,129 @@ button:focus-visible,
     transform: translateY(0);
   }
 }
+
+/* Presentación deportiva limpia: superficies suaves y jerarquía clara. */
+.menu-backdrop {
+  padding: clamp(14px, 3vw, 36px);
+  background:
+    radial-gradient(ellipse at 78% 48%, rgba(32, 90, 68, 0.18), transparent 48%),
+    linear-gradient(110deg, rgba(5, 10, 14, 0.94), rgba(5, 10, 14, 0.68));
+}
+
+.menu-backdrop.hero-mode {
+  padding: 48px clamp(22px, 7vw, 104px);
+  background:
+    linear-gradient(90deg, rgba(5, 10, 14, 0.96) 0%, rgba(5, 10, 14, 0.83) 43%, rgba(5, 10, 14, 0.12) 100%),
+    linear-gradient(0deg, rgba(5, 10, 14, 0.3), transparent);
+}
+
+.hero-stack {
+  max-width: 580px;
+  gap: 20px;
+}
+
+.hero-eyebrow {
+  border: 1px solid rgba(214, 254, 0, 0.55);
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+  padding: 6px 12px;
+  letter-spacing: 0.1em;
+}
+
+.hero-title,
+.hero-title span {
+  text-shadow: 0 8px 32px rgba(0, 0, 0, 0.42);
+}
+
+.hero-title {
+  font-size: clamp(3.2rem, 7vw, 6.2rem);
+  letter-spacing: -0.015em;
+}
+
+.hero-subtitle {
+  color: #d3dddb;
+  font-size: clamp(1rem, 1.6vw, 1.16rem);
+}
+
+.screen-panel {
+  border-color: rgba(167, 193, 184, 0.18);
+  border-radius: var(--radius-lg);
+  background: rgba(13, 21, 25, 0.97);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.54);
+}
+
+.screen-header,
+.screen-footer {
+  border-width: 1px;
+}
+
+.screen-title {
+  text-shadow: none;
+}
+
+.btn,
+.card,
+.kpi-box,
+.input,
+.select,
+.mp-status {
+  border-radius: var(--radius-md);
+}
+
+.btn {
+  box-shadow: none;
+  letter-spacing: 0.035em;
+}
+
+.btn:hover:not(:disabled) {
+  box-shadow: 0 8px 24px rgba(214, 254, 0, 0.13);
+}
+
+.btn-primary,
+.btn-primary:hover:not(:disabled) {
+  color: #11170a;
+}
+
+.card {
+  border-color: rgba(167, 193, 184, 0.14);
+  box-shadow: none;
+}
+
+.card.clickable:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.22);
+}
+
+.seg-btn,
+.swatch-btn {
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.hero-actions .btn:nth-child(n) {
+  animation-delay: 0ms;
+}
+
+@media (max-width: 720px) {
+  .menu-backdrop.hero-mode {
+    align-items: flex-end;
+    padding: 18px;
+    background: linear-gradient(0deg, rgba(5, 10, 14, 0.98), rgba(5, 10, 14, 0.72) 75%, rgba(5, 10, 14, 0.38));
+  }
+
+  .hero-stack {
+    gap: 14px;
+    width: 100%;
+  }
+
+  .hero-title {
+    font-size: clamp(2.8rem, 13vw, 4.3rem);
+  }
+
+  .screen-header,
+  .screen-body,
+  .screen-footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

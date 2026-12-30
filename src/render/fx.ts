@@ -26,6 +26,11 @@ export class CourtFX {
   private readonly trailMat: THREE.MeshBasicMaterial;
   private readonly trailMesh: THREE.InstancedMesh;
   private readonly trailDummy = new THREE.Object3D();
+  private readonly trailColor = new THREE.Color();
+  private readonly trailHeadNormal = new THREE.Color(0xeaffff);
+  private readonly trailTailNormal = new THREE.Color(0x24b7d2);
+  private readonly trailHeadEspecial = new THREE.Color(0xe7ff38);
+  private readonly trailTailEspecial = new THREE.Color(0xff4dc8);
   private readonly trailMax = 24;
   private readonly marksGroup = new THREE.Group();
   private readonly markMeshPool: THREE.Mesh[] = [];
@@ -89,8 +94,10 @@ export class CourtFX {
       this.trailDummy.scale.setScalar(0);
       this.trailDummy.updateMatrix();
       this.trailMesh.setMatrixAt(i, this.trailDummy.matrix);
+      this.trailMesh.setColorAt(i, this.trailHeadNormal);
     }
     this.trailMesh.instanceMatrix.needsUpdate = true;
+    if (this.trailMesh.instanceColor) this.trailMesh.instanceColor.needsUpdate = true;
     this.root.add(this.trailMesh);
 
     // Clay footprint/bounce mark pool (square voxel decals)
@@ -206,25 +213,31 @@ export class CourtFX {
     // 2. Ball trail (voxel cubes, scaled up towards the ball)
     const len = ball.trail.length;
     const active = ball.inPlay ? Math.min(this.trailMax, len) : 0;
-    let isSpecial = false;
+    const inicioTraza = Math.max(0, len - active);
+    const isSpecial = ball.trail.slice(inicioTraza).some((pt) => pt.special);
+    const cabeza = isSpecial ? this.trailHeadEspecial : this.trailHeadNormal;
+    const cola = isSpecial ? this.trailTailEspecial : this.trailTailNormal;
     for (let i = 0; i < this.trailMax; i += 1) {
       if (i < active) {
         const pt = ball.trail[Math.max(0, len - this.trailMax + i)]!;
-        if (pt.special) isSpecial = true;
         const t = active > 1 ? i / (active - 1) : 1;
         this.trailDummy.position.set(pt.x, pt.z, pt.y);
         this.trailDummy.rotation.set(i * 0.4, i * 0.25, i * 0.3);
         this.trailDummy.scale.setScalar(0.35 + t * 0.75);
+        this.trailColor.copy(cola).lerp(cabeza, t);
       } else {
         this.trailDummy.position.set(0, -99, 0);
         this.trailDummy.scale.setScalar(0);
+        this.trailColor.copy(this.trailHeadNormal);
       }
       this.trailDummy.updateMatrix();
       this.trailMesh.setMatrixAt(i, this.trailDummy.matrix);
+      this.trailMesh.setColorAt(i, this.trailColor);
     }
     this.trailMesh.instanceMatrix.needsUpdate = true;
-    this.trailMat.color.setHex(isSpecial ? 0xd6fe00 : 0xffffff);
-    this.trailMat.opacity = isSpecial ? 0.95 : 0.5;
+    if (this.trailMesh.instanceColor) this.trailMesh.instanceColor.needsUpdate = true;
+    this.trailMat.color.setHex(0xffffff);
+    this.trailMat.opacity = isSpecial ? 0.9 : 0.68;
 
     // 3. Clay court marks
     for (let i = 0; i < this.markMeshPool.length; i += 1) {

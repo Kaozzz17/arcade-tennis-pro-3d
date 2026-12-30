@@ -367,7 +367,7 @@ describe('Timing de golpeo (estilo TopSpin 2K25)', () => {
 });
 
 describe('Saque en dos pasos, efectos y faltas', () => {
-  it('exige mantener para lanzar y soltar cerca del ápice para un saque perfecto', () => {
+  it('exige lanzar y permite soltar justo antes del cierre para un saque perfecto', () => {
     const match = new TennisMatch(makeTestConfig('pro'), () => 0.5);
 
     // Mantener un botón de golpeo inicia el lanzamiento.
@@ -378,7 +378,7 @@ describe('Saque en dos pasos, efectos y faltas', () => {
 
     // Manteniendo, la bola sube hasta el ápice.
     const pasosApex = Math.round(SAQUE.TIEMPO_APEX * 60);
-    for (let i = 0; i < pasosApex; i += 1) {
+    for (let i = 0; i < pasosApex - 1; i += 1) {
       match.step(1 / 60, makeInput({ flatHeld: true }));
     }
     expect(match.serveTossActive).toBe(true);
@@ -394,7 +394,7 @@ describe('Saque en dos pasos, efectos y faltas', () => {
     expect(match.ball.lastSpeedKmh).toBeGreaterThan(120);
   });
 
-  it('soltar muy pronto produce un saque fallido y soltar muy tarde penaliza la calidad', () => {
+  it('soltar muy pronto penaliza y el cierre del anillo ejecuta un saque tardío automático', () => {
     const match = new TennisMatch(makeTestConfig('pro'), () => 0.5);
 
     // Lanzar y soltar casi de inmediato => muy temprano.
@@ -403,16 +403,17 @@ describe('Saque en dos pasos, efectos y faltas', () => {
     expect(match.phase).toBe('rally');
     expect(match.ultimoTiming.calidad).toBe('muy_temprano');
 
-    // Lanzar, esperar a que baje la bola y soltar => muy tarde.
-    const tarde = new TennisMatch(makeTestConfig('pro'), () => 0.5);
-    tarde.step(1 / 60, makeInput({ flatHeld: true }));
-    const pasosTarde = Math.round(SAQUE.TIEMPO_APEX * 2 * 60);
-    for (let i = 0; i < pasosTarde; i += 1) {
-      tarde.step(1 / 60, makeInput({ flatHeld: true }));
+    // Mantener hasta que se cierre el anillo ejecuta el saque sin otra pulsación.
+    const automatico = new TennisMatch(makeTestConfig('pro'), () => 0.5);
+    automatico.step(1 / 60, makeInput({ flatHeld: true }));
+    const pasosCierre = Math.round(SAQUE.TIEMPO_APEX * 60);
+    for (let i = 0; i < pasosCierre; i += 1) {
+      automatico.step(1 / 60, makeInput({ flatHeld: true }));
     }
-    tarde.step(1 / 60, makeInput({ flatReleased: true }));
-    expect(tarde.phase).toBe('rally');
-    expect(tarde.ultimoTiming.calidad).toBe('muy_tarde');
+    expect(automatico.phase).toBe('rally');
+    expect(automatico.serveTossActive).toBe(false);
+    expect(automatico.ball.inPlay).toBe(true);
+    expect(automatico.ultimoTiming.calidad).toBe('tarde');
   });
 
   it('el 1º saque es más rápido y arriesgado que el 2º, con dirección y efecto', () => {

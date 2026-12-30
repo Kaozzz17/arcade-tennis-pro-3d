@@ -4,6 +4,7 @@ import type { TennisMatch } from '../engine/partido';
 import { formatTennisPoints } from '../engine/partido';
 import { predictBallLanding } from '../engine/physics';
 import type { CameraMode, GraphicsQuality, SurfaceId } from '../types/game';
+import { CamaraPartido } from './camara';
 import { CourtFX } from './fx';
 import { PlayerRig3D } from './playerRig';
 import { StadiumBuilder } from './stadium';
@@ -15,6 +16,7 @@ export class Renderer3D {
   private renderer: THREE.WebGLRenderer | null = null;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly camaraPartido: CamaraPartido;
   private readonly stadium: StadiumBuilder;
   private readonly fx: CourtFX;
   private readonly ballMesh: THREE.Mesh;
@@ -31,9 +33,7 @@ export class Renderer3D {
   private readonly rigs = new Map<string, PlayerRig3D>();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly raycaster = new THREE.Raycaster();
-  private cameraMode: CameraMode = 'pro';
   private contextLost = false;
-  private heroOrbitAngle = 0;
   private timeSec = 0;
   private width = 1280;
   private height = 720;
@@ -50,8 +50,9 @@ export class Renderer3D {
     this.scene.background = new THREE.Color(0x0f1836);
     this.scene.fog = new THREE.Fog(0x0f1836, 60, 165);
 
-    this.camera = new THREE.PerspectiveCamera(46, this.width / Math.max(1, this.height), 0.2, 190);
-    this.camera.position.set(0, 11.2, 25);
+    this.camera = new THREE.PerspectiveCamera(43.5, this.width / Math.max(1, this.height), 0.2, 190);
+    this.camera.position.set(3.2, 14.5, 35);
+    this.camaraPartido = new CamaraPartido(this.camera);
     this.aplicarAmbienteSuperficie(surface);
 
     // High-contrast arcade lighting (hard shadows, flat materials)
@@ -102,11 +103,11 @@ export class Renderer3D {
     this.scene.add(this.ballMesh);
 
     this.ballShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.36, 0.36),
+      new THREE.CircleGeometry(0.2, 32),
       new THREE.MeshBasicMaterial({
         color: 0x000000,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.68,
         depthWrite: false,
       }),
     );
@@ -179,7 +180,7 @@ export class Renderer3D {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(this.width, this.height);
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.NoToneMapping;
 
       renderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -216,7 +217,7 @@ export class Renderer3D {
   }
 
   setCameraMode(mode: CameraMode): void {
-    this.cameraMode = mode;
+    this.camaraPartido.establecerModo(mode);
   }
 
   private aplicarAmbienteSuperficie(surface: SurfaceId): void {
@@ -326,15 +327,14 @@ export class Renderer3D {
     // Anillo de saque: el anillo exterior se cierra hacia el objetivo verde y
     // se abre de nuevo si sueltas demasiado tarde. Solo se muestra si saca un humano.
     const sacaHumano = match.phase === 'serving' && match.getServerActor().controller === 'human';
-    const esperandoSaque = sacaHumano && !match.serveTossActive;
     const sirviendo = sacaHumano && match.serveTossActive;
     const altoAnillo = SAQUE.ALTURA_APEX;
 
     this.serveRing.visible = sirviendo;
     this.serveFill.visible = sirviendo;
-    this.serveTarget.visible = sirviendo || esperandoSaque;
+    this.serveTarget.visible = sirviendo;
 
-    if (sirviendo || esperandoSaque) {
+    if (sirviendo) {
       const cx = match.ball.x;
       const cy = match.ball.y;
       this.serveRing.position.set(cx, altoAnillo, cy);
@@ -397,38 +397,7 @@ export class Renderer3D {
 
     this.fx.update(dt, match.ball, match.marks, match.netRipple, match.hawkeye);
 
-    // Camera choreography
-    const shakeX = match.cameraShake > 0 ? (Math.random() - 0.5) * match.cameraShake * 0.55 : 0;
-    const shakeY = match.cameraShake > 0 ? (Math.random() - 0.5) * match.cameraShake * 0.45 : 0;
-    const targetPos = new THREE.Vector3();
-    const lookAt = new THREE.Vector3(match.ball.x * 0.22, 1.1, 0);
-
-    if (match.hawkeye.active) {
-      targetPos.set(match.hawkeye.x + 2.7, 2.5, match.hawkeye.y + 3.6);
-      lookAt.set(match.hawkeye.x, 0.12, match.hawkeye.y);
-    } else if (isHeroMenu) {
-      this.heroOrbitAngle += dt * 0.14;
-      targetPos.set(Math.sin(this.heroOrbitAngle) * 16, 8.6, 20 + Math.cos(this.heroOrbitAngle) * 3);
-      lookAt.set(0, 1.0, -1.8);
-    } else if (this.cameraMode === 'broadcast') {
-      targetPos.set(18.8, 12.6, 16.4);
-      lookAt.set(0, 0.9, 0);
-    } else if (this.cameraMode === 'low') {
-      const followX = match.getHumanActor()?.x ?? match.ball.x * 0.35;
-      targetPos.set(followX * 0.55, 4.6, 21.0);
-      lookAt.set(match.ball.x * 0.25, 1.5, -4.0);
-    } else {
-      // Pro behind-baseline camera
-      const human = match.getHumanActor();
-      const followX = (human?.x ?? 0) * 0.38 + match.ball.x * 0.16;
-      targetPos.set(followX, 9.7, 24.9);
-      lookAt.set(followX * 0.25, 1.1, -2.3);
-    }
-
-    this.camera.position.lerp(targetPos, Math.min(1, dt * 7.0));
-    this.camera.position.x += shakeX;
-    this.camera.position.y += shakeY;
-    this.camera.lookAt(lookAt);
+    this.camaraPartido.actualizar(match, dt, isHeroMenu, this.timeSec);
 
     if (this.isFallbackActive()) {
       this.renderFallback2D(match);

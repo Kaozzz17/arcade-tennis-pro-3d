@@ -1,12 +1,104 @@
 import type { GameInputState } from '../types/game';
 
+interface EntradaMando {
+  moveX: number;
+  moveY: number;
+  sprint: boolean;
+  flatHeld: boolean;
+  topspinHeld: boolean;
+  sliceHeld: boolean;
+  lobHeld: boolean;
+  flatPressed: boolean;
+  topspinPressed: boolean;
+  slicePressed: boolean;
+  lobPressed: boolean;
+  specialPressed: boolean;
+  divePressed: boolean;
+  orderPressed: boolean;
+  cameraPressed: boolean;
+  challengePressed: boolean;
+  pausePressed: boolean;
+  flatReleased: boolean;
+  topspinReleased: boolean;
+  sliceReleased: boolean;
+  lobReleased: boolean;
+  anyConfirmPressed: boolean;
+  botones: boolean[];
+}
+
+const ZONA_MUERTA_MANDO = 0.18;
+
+function leerBoton(pad: Gamepad, indice: number): boolean {
+  const boton = pad.buttons[indice];
+  return Boolean(boton && (boton.pressed || boton.value > 0.5));
+}
+
+/** Interpreta el mapeo estándar de Gamepad API y conserva los flancos entre sondeos. */
+export function mapearEntradaMando(
+  pad: Gamepad,
+  botonesAnteriores: readonly boolean[] = [],
+): EntradaMando {
+  const botones = pad.buttons.map((_, indice) => leerBoton(pad, indice));
+  const pulsado = (indice: number): boolean => Boolean(botones[indice]);
+  const acabaDePulsar = (indice: number): boolean =>
+    pulsado(indice) && !botonesAnteriores[indice];
+  const acabaDeSoltar = (indice: number): boolean =>
+    !pulsado(indice) && Boolean(botonesAnteriores[indice]);
+  const ejeX = Number.isFinite(pad.axes[0]) ? (pad.axes[0] ?? 0) : 0;
+  const ejeY = Number.isFinite(pad.axes[1]) ? (pad.axes[1] ?? 0) : 0;
+  const magnitud = Math.hypot(ejeX, ejeY);
+  const escala = magnitud <= ZONA_MUERTA_MANDO
+    ? 0
+    : Math.min(1, (magnitud - ZONA_MUERTA_MANDO) / (1 - ZONA_MUERTA_MANDO)) /
+      Math.max(magnitud, 0.0001);
+  let moveX = ejeX * escala;
+  let moveY = ejeY * escala;
+
+  // Índices del mapeo estándar: cruceta 12–15, gatillos 6–7.
+  if (pulsado(14)) moveX -= 1;
+  if (pulsado(15)) moveX += 1;
+  if (pulsado(12)) moveY -= 1;
+  if (pulsado(13)) moveY += 1;
+
+  const gatilloIzquierdo = pad.buttons[6]?.value ?? 0;
+  const gatilloDerecho = pad.buttons[7]?.value ?? 0;
+  const sprint =
+    pulsado(6) || pulsado(7) || gatilloIzquierdo > 0.45 || gatilloDerecho > 0.45;
+
+  return {
+    moveX,
+    moveY,
+    sprint,
+    flatHeld: pulsado(0),
+    topspinHeld: pulsado(1),
+    sliceHeld: pulsado(2),
+    lobHeld: pulsado(3),
+    flatPressed: acabaDePulsar(0),
+    topspinPressed: acabaDePulsar(1),
+    slicePressed: acabaDePulsar(2),
+    lobPressed: acabaDePulsar(3),
+    specialPressed: acabaDePulsar(4),
+    divePressed: acabaDePulsar(5),
+    orderPressed: acabaDePulsar(8),
+    pausePressed: acabaDePulsar(9),
+    cameraPressed: acabaDePulsar(10),
+    challengePressed: acabaDePulsar(11),
+    flatReleased: acabaDeSoltar(0),
+    topspinReleased: acabaDeSoltar(1),
+    sliceReleased: acabaDeSoltar(2),
+    lobReleased: acabaDeSoltar(3),
+    anyConfirmPressed: acabaDePulsar(0) || acabaDePulsar(9),
+    botones,
+  };
+}
+
 /**
  * Entrada de teclado, ratón y mando.
- * Mapeo de mando inspirado en Tiebreak:
+ * Mapeo estándar:
  * - Stick izquierdo / D-Pad: movimiento y dirección del saque
- * - A: plano | B: liftado/kick | X: cortado/slice | Y: globo (abajo + Y: dejada)
- * - RT/LT: sprint | LB: especial | RB: estirada
- * - Back: orden táctica / saque y volea | L3: cámara | R3: Ojo de Halcón | Start: pausa
+ * - A: plano | B: liftado | X: cortado | Y: globo
+ * - LT/RT: sprint | LB: especial | RB: estirada
+ * - Back: orden táctica | L3: cámara | R3: Ojo de Halcón | Start: pausa
  */
 export class InputManager {
   private readonly keys = new Set<string>();
@@ -18,10 +110,23 @@ export class InputManager {
   private mouseRightPressed = false;
   private mouseLeftReleased = false;
   private mouseRightReleased = false;
-  private prevGamepadButtons: boolean[] = [];
+  private botonesMandoPrevios: boolean[] = [];
+  private identidadMandoPrevia = '';
+  private indiceMando: number | null = null;
   private gamepadEnabled = true;
   private attachedElement: HTMLElement | null = null;
   private enabled = true;
+
+  private readonly alConectarMando = (event: GamepadEvent): void => {
+    if (this.indiceMando === null) this.indiceMando = event.gamepad.index;
+  };
+
+  private readonly alDesconectarMando = (event: GamepadEvent): void => {
+    if (this.indiceMando !== event.gamepad.index) return;
+    this.indiceMando = null;
+    this.botonesMandoPrevios = [];
+    this.identidadMandoPrevia = '';
+  };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (
@@ -84,12 +189,14 @@ export class InputManager {
   };
 
   private readonly onBlur = (): void => {
+    for (const code of this.keys) this.releasedKeys.add(code);
     this.keys.clear();
+    const soltarRatonIzquierdo = this.mouseLeftHeld;
+    const soltarRatonDerecho = this.mouseRightHeld;
     this.mouseLeftHeld = false;
     this.mouseRightHeld = false;
-    this.mouseLeftPressed = false;
-    this.mouseRightPressed = false;
-    this.prevGamepadButtons = [];
+    this.mouseLeftReleased ||= soltarRatonIzquierdo;
+    this.mouseRightReleased ||= soltarRatonDerecho;
   };
 
   attach(surfaceEl: HTMLElement): void {
@@ -98,6 +205,8 @@ export class InputManager {
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('gamepadconnected', this.alConectarMando);
+    window.addEventListener('gamepaddisconnected', this.alDesconectarMando);
     surfaceEl.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     surfaceEl.addEventListener('contextmenu', this.onContextMenu);
@@ -107,6 +216,8 @@ export class InputManager {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('gamepadconnected', this.alConectarMando);
+    window.removeEventListener('gamepaddisconnected', this.alDesconectarMando);
     window.removeEventListener('mouseup', this.onMouseUp);
     if (this.attachedElement) {
       this.attachedElement.removeEventListener('mousedown', this.onMouseDown);
@@ -118,7 +229,9 @@ export class InputManager {
   setGamepadEnabled(enabled: boolean): void {
     this.gamepadEnabled = enabled;
     if (!enabled) {
-      this.prevGamepadButtons = [];
+      this.botonesMandoPrevios = [];
+      this.identidadMandoPrevia = '';
+      this.indiceMando = null;
     }
   }
 
@@ -166,61 +279,53 @@ export class InputManager {
 
     if (this.gamepadEnabled && typeof navigator !== 'undefined' && navigator.getGamepads) {
       const pads = navigator.getGamepads();
-      const pad = pads.find((p): p is Gamepad => p !== null && p.connected);
+      const preferido =
+        this.indiceMando === null ? null : (pads[this.indiceMando] ?? null);
+      const pad =
+        preferido?.connected
+          ? preferido
+          : Array.from(pads).find((p): p is Gamepad => p !== null && p.connected) ?? null;
       if (pad) {
         gamepadConnected = true;
         gamepadName = pad.id || 'Gamepad';
-
-        const deadzone = 0.2;
-        const ax = pad.axes[0] ?? 0;
-        const ay = pad.axes[1] ?? 0;
-        if (Math.abs(ax) > deadzone) moveX += ax;
-        if (Math.abs(ay) > deadzone) moveY += ay;
-
-        const btn = (idx: number): boolean => Boolean(pad.buttons[idx]?.pressed);
-        const justPressed = (idx: number): boolean =>
-          btn(idx) && !this.prevGamepadButtons[idx];
-        const justReleased = (idx: number): boolean =>
-          !btn(idx) && Boolean(this.prevGamepadButtons[idx]);
-
-        if (btn(14)) moveX -= 1;
-        if (btn(15)) moveX += 1;
-        if (btn(12)) moveY -= 1;
-        if (btn(13)) moveY += 1;
-
-        if (btn(6) || btn(7)) sprint = true;
-
-        // Golpeo: mantener para cargar, soltar para ejecutar
-        if (btn(0)) flatHeld = true;
-        if (btn(1)) topspinHeld = true;
-        if (btn(2)) sliceHeld = true;
-        if (btn(3)) lobHeld = true;
-
-        if (justPressed(0)) flatPressed = true;
-        if (justPressed(1)) topspinPressed = true;
-        if (justPressed(2)) slicePressed = true;
-        if (justPressed(3)) lobPressed = true;
-
-        if (justReleased(0)) flatReleased = true;
-        if (justReleased(1)) topspinReleased = true;
-        if (justReleased(2)) sliceReleased = true;
-        if (justReleased(3)) lobReleased = true;
-
-        if (justPressed(4)) specialPressed = true;
-        if (justPressed(5)) divePressed = true;
-        if (justPressed(8)) orderPressed = true;
-        if (justPressed(10)) cameraPressed = true;
-        if (justPressed(11)) challengePressed = true;
-        if (justPressed(9)) {
-          pausePressed = true;
-          anyConfirmPressed = true;
-        }
-        if (justPressed(0)) anyConfirmPressed = true;
-
-        this.prevGamepadButtons = pad.buttons.map((b) => b.pressed);
+        this.indiceMando = pad.index;
+        const identidad = `${pad.index}:${pad.id}`;
+        const botonesAnteriores =
+          this.identidadMandoPrevia === identidad ? this.botonesMandoPrevios : [];
+        const mando = mapearEntradaMando(pad, botonesAnteriores);
+        moveX += mando.moveX;
+        moveY += mando.moveY;
+        sprint ||= mando.sprint;
+        flatHeld ||= mando.flatHeld;
+        topspinHeld ||= mando.topspinHeld;
+        sliceHeld ||= mando.sliceHeld;
+        lobHeld ||= mando.lobHeld;
+        flatPressed ||= mando.flatPressed;
+        topspinPressed ||= mando.topspinPressed;
+        slicePressed ||= mando.slicePressed;
+        lobPressed ||= mando.lobPressed;
+        specialPressed ||= mando.specialPressed;
+        divePressed ||= mando.divePressed;
+        orderPressed ||= mando.orderPressed;
+        cameraPressed ||= mando.cameraPressed;
+        challengePressed ||= mando.challengePressed;
+        pausePressed ||= mando.pausePressed;
+        flatReleased ||= mando.flatReleased;
+        topspinReleased ||= mando.topspinReleased;
+        sliceReleased ||= mando.sliceReleased;
+        lobReleased ||= mando.lobReleased;
+        anyConfirmPressed ||= mando.anyConfirmPressed;
+        this.botonesMandoPrevios = mando.botones;
+        this.identidadMandoPrevia = identidad;
       } else {
-        this.prevGamepadButtons = [];
+        this.botonesMandoPrevios = [];
+        this.identidadMandoPrevia = '';
+        this.indiceMando = null;
       }
+    } else {
+      this.botonesMandoPrevios = [];
+      this.identidadMandoPrevia = '';
+      this.indiceMando = null;
     }
 
     const len = Math.hypot(moveX, moveY);

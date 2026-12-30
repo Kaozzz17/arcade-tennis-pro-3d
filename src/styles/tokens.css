@@ -1,19 +1,19 @@
 :root {
-  --bg: #0b1026;
-  --bg-elevated: #141c3a;
-  --panel: #111a36;
-  --panel-strong: #0b1228;
-  --panel-soft: #182348;
-  --line: #33437d;
-  --line-strong: #6f86d6;
+  --bg: #080d13;
+  --bg-elevated: #111a21;
+  --panel: #10191f;
+  --panel-strong: #0b1217;
+  --panel-soft: #172229;
+  --line: #26363c;
+  --line-strong: #3b555a;
 
   --ink: #05070c;
 
   --lime: #d6fe00;
-  --lime-dim: #2a3a0c;
+  --lime-dim: #24300f;
   --lime-glow: #d6fe00;
   --cyan: #38bdf8;
-  --cyan-dim: #0d2f4d;
+  --cyan-dim: #102b32;
   --gold: #facc15;
   --gold-dim: #3d320a;
   --orange: #fb923c;
@@ -23,19 +23,19 @@
   --ok-dim: #0f3320;
 
   --text: #ffffff;
-  --muted: #a9b6e0;
+  --muted: #a7b5b4;
 
   /* Tipografía: Rajdhani (condensada y deportiva) para títulos, JetBrains Mono para cifras. */
   --font-display: 'Rajdhani', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
   --radius-pill: 999px;
 
   --shadow-panel: 0 8px 0 -3px rgba(0, 0, 0, 0.55);
   --shadow-lime: 0 6px 0 -3px rgba(0, 0, 0, 0.55);
   --shadow-hard: 0 5px 0 -2px rgba(0, 0, 0, 0.6);
-  --transition: 110ms ease;
+  --transition: 160ms ease;
 }
