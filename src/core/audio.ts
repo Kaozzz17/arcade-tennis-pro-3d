@@ -112,7 +112,7 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
             : 245;
 
     osc.type = shot === 'special' ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(baseFreq * (quality === 'perfect' ? 1.24 : 1), now);
+    osc.frequency.setValueAtTime(baseFreq * (quality === 'perfecto' ? 1.24 : 1), now);
     osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
 
     filter.type = 'bandpass';
@@ -145,7 +145,7 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
       n.stop(now + 0.13);
     }
 
-    if (quality === 'perfect' || shot === 'special') {
+    if (quality === 'perfecto' || shot === 'special') {
       const chime = this.ctx.createOscillator();
       const cg = this.ctx.createGain();
       chime.type = 'sine';

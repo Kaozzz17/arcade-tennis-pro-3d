@@ -14,7 +14,14 @@ export type ShotType =
   | 'smash'
   | 'special';
 
-export type TimingQuality = 'early' | 'good' | 'perfect' | 'late';
+export type TimingQuality = 'muy_temprano' | 'temprano' | 'perfecto' | 'tarde' | 'muy_tarde';
+
+export interface ResultadoTiming {
+  calidad: TimingQuality;
+  /** Desviación firmada respecto al contacto ideal: -1 muy temprano, 0 perfecto, +1 muy tarde. */
+  valorNormalizado: number;
+  timestamp: number;
+}
 
 export type DoublesOrder = 'back' | 'net' | 'defend';
 
@@ -26,7 +33,13 @@ export type MatchFormatId = 'rapido' | 'pro' | 'set' | 'partido';
 
 export type MatchMode = 'singles' | 'doubles';
 
-export type MatchContextType = 'demo' | 'quick' | 'career' | 'exhibition' | 'drill';
+export type MatchContextType =
+  | 'demo'
+  | 'quick'
+  | 'career'
+  | 'exhibition'
+  | 'drill'
+  | 'multijugador';
 
 export type CoachId = 'none' | 'counter' | 'serve_volley' | 'baseliner';
 
@@ -59,7 +72,12 @@ export type ScreenId =
   | 'ajustes'
   | 'como_jugar'
   | 'pausa'
-  | 'resultado';
+  | 'resultado'
+  | 'multijugador'
+  | 'multijugador_host'
+  | 'multijugador_unir'
+  | 'multijugador_lobby'
+  | 'multijugador_desconectado';
 
 export type DrillId = 'precision' | 'serve_target' | 'blocks' | 'reflex';
 
@@ -457,7 +475,12 @@ export interface GameInputState {
   downHeld: boolean;
   flatHeld: boolean;
   topspinHeld: boolean;
+  sliceHeld: boolean;
   lobHeld: boolean;
+  flatPressed: boolean;
+  topspinPressed: boolean;
+  slicePressed: boolean;
+  lobPressed: boolean;
   specialPressed: boolean;
   divePressed: boolean;
   orderPressed: boolean;
@@ -467,6 +490,7 @@ export interface GameInputState {
   pausePressed: boolean;
   flatReleased: boolean;
   topspinReleased: boolean;
+  sliceReleased: boolean;
   lobReleased: boolean;
   anyConfirmPressed: boolean;
   gamepadConnected: boolean;
@@ -489,3 +513,179 @@ export interface MatchSummary {
     tournamentWon: boolean;
   };
 }
+
+/* ==================== MULTIJUGADOR P2P ==================== */
+
+export type RolRed = 'host' | 'invitado';
+
+export type EstadoRed =
+  | 'desconectado'
+  | 'generando_codigo'
+  | 'esperando_respuesta'
+  | 'conectando'
+  | 'conectado'
+  | 'error';
+
+export interface EstadoRedP2P {
+  rol: RolRed;
+  estado: EstadoRed;
+  codigoInvitacion: string;
+  codigoRespuesta: string;
+  error: string | null;
+  latenciaMs: number | null;
+  rivalConectado: boolean;
+}
+
+export interface ConfigSalaP2P {
+  superficie: SurfaceId;
+  formatoId: MatchFormatId;
+  nombreHost: string;
+  nombreInvitado: string;
+}
+
+export interface ActorRed {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  stamina: number;
+  con: number;
+  charge: number;
+  charging: boolean;
+  chargeShotType: ShotType;
+  isPowerShot: boolean;
+  swingTimer: number;
+  swingType: ShotType;
+  swingQuality: TimingQuality;
+  diveTimer: number;
+  diveDirX: number;
+  diveDirY: number;
+  slideTimer: number;
+  splitStepTimer: number;
+  hitCooldown: number;
+  celebrationTimer: number;
+  offBalance: number;
+  serveVolleyArmed: boolean;
+}
+
+export interface TimingHudRed {
+  visible: boolean;
+  cursor: number;
+  perfectStart: number;
+  perfectEnd: number;
+  goodStart: number;
+  goodEnd: number;
+  label: string;
+  quality: TimingQuality;
+}
+
+export interface EventoRed {
+  type:
+    | 'hit'
+    | 'bounce'
+    | 'net'
+    | 'call'
+    | 'crowd'
+    | 'point_end'
+    | 'game_end'
+    | 'match_end'
+    | 'hawkeye_start'
+    | 'hawkeye_verdict';
+  shot?: ShotType;
+  quality?: TimingQuality;
+  power?: number;
+  x?: number;
+  y?: number;
+  z?: number;
+  speed?: number;
+  color?: string;
+  label?: string;
+  sub?: string;
+  intensity?: number;
+  hitstopMs?: number;
+  shake?: number;
+  flash?: boolean;
+  won?: boolean;
+}
+
+export interface SnapshotPartido {
+  fase: 'serving' | 'rally' | 'point_over' | 'hawkeye' | 'match_over';
+  phaseTimer: number;
+  hitstopTimer: number;
+  slowMoTimer: number;
+  cameraShake: number;
+  flashTimer: number;
+  rallyHits: number;
+  elapsedSec: number;
+  serveAimOffset: number;
+  serveTimingPhase: number;
+  serveTossActive: boolean;
+  serveTossTime: number;
+  pelota: BallState;
+  actores: ActorRed[];
+  marcador: ScoreState;
+  estadisticas: MatchStats;
+  marcas: CourtMark[];
+  hawkeye: HawkeyeState;
+  ultimaDecision: LastCallInfo | null;
+  timingHud: TimingHudRed;
+  ultimoTiming: ResultadoTiming;
+  netRipple: { active: boolean; x: number; intensity: number; age: number };
+  eventos: EventoRed[];
+}
+
+export interface MensajeHola {
+  tipo: 'hola';
+  nombre: string;
+  version: 1;
+}
+
+export interface MensajeConfigSala extends ConfigSalaP2P {
+  tipo: 'config_sala';
+}
+
+export interface MensajeListo {
+  tipo: 'listo';
+  listo: boolean;
+}
+
+export interface MensajeIniciarPartido {
+  tipo: 'iniciar_partido';
+  semilla: number;
+  sala: ConfigSalaP2P;
+}
+
+export interface MensajeInputJugador {
+  tipo: 'input_jugador';
+  secuencia: number;
+  input: GameInputState;
+}
+
+export interface MensajeEstadoPartido {
+  tipo: 'estado_partido';
+  secuencia: number;
+  tiempo: number;
+  estado: SnapshotPartido;
+}
+
+export interface MensajePing {
+  tipo: 'ping';
+  tiempo: number;
+}
+
+export interface MensajePong {
+  tipo: 'pong';
+  tiempo: number;
+}
+
+export type MensajeRed =
+  | MensajeHola
+  | MensajeConfigSala
+  | MensajeListo
+  | MensajeIniciarPartido
+  | MensajeInputJugador
+  | MensajeEstadoPartido
+  | MensajePing
+  | MensajePong;

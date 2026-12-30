@@ -12,6 +12,9 @@ interface Particle {
   vz: number;
   life: number;
   maxLife: number;
+  cr: number;
+  cg: number;
+  cb: number;
 }
 
 export class CourtFX {
@@ -19,13 +22,17 @@ export class CourtFX {
   private readonly netGeo: THREE.PlaneGeometry;
   private readonly netBaseY: Float32Array;
   private readonly netTexture: THREE.CanvasTexture;
-  private readonly trailGeo: THREE.BufferGeometry;
-  private readonly trailMat: THREE.LineBasicMaterial;
+  private readonly trailGeo: THREE.BoxGeometry;
+  private readonly trailMat: THREE.MeshBasicMaterial;
+  private readonly trailMesh: THREE.InstancedMesh;
+  private readonly trailDummy = new THREE.Object3D();
+  private readonly trailMax = 24;
   private readonly marksGroup = new THREE.Group();
   private readonly markMeshPool: THREE.Mesh[] = [];
-  private readonly particlePoints: THREE.Points;
-  private readonly particlePositions: Float32Array;
-  private readonly particleColors: Float32Array;
+  private readonly particleGeo: THREE.BoxGeometry;
+  private readonly particleMesh: THREE.InstancedMesh;
+  private readonly particleDummy = new THREE.Object3D();
+  private readonly particleColor = new THREE.Color();
   private readonly particles: Particle[] = [];
   private readonly maxParticles = 180;
   private readonly hawkeyeGroup = new THREE.Group();
@@ -33,7 +40,7 @@ export class CourtFX {
   private readonly hawkeyeDot: THREE.Mesh;
 
   constructor() {
-    // Catenary 3D net mesh
+    // Catenary 3D net mesh (same displacement grid, pixel-art texture)
     const netWidth = (COURT.DOUBLES_HALF_X + 0.48) * 2;
     this.netGeo = new THREE.PlaneGeometry(netWidth, COURT.NET_HEIGHT_POST, 32, 6);
     this.netTexture = createNetTexture();
@@ -59,30 +66,36 @@ export class CourtFX {
       transparent: true,
       alphaTest: 0.08,
       side: THREE.DoubleSide,
-      roughness: 0.8,
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
     });
     const netMesh = new THREE.Mesh(this.netGeo, netMat);
     netMesh.castShadow = true;
     this.root.add(netMesh);
 
-    // Ball trail ribbon (Line)
-    this.trailGeo = new THREE.BufferGeometry();
-    const maxPts = 24;
-    this.trailGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array(maxPts * 3), 3),
-    );
-    this.trailMat = new THREE.LineBasicMaterial({
-      color: 0xd6fe00,
+    // Ball trail (pool of voxel cubes instead of a soft line)
+    this.trailGeo = new THREE.BoxGeometry(0.13, 0.13, 0.13);
+    this.trailMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       transparent: true,
       opacity: 0.85,
+      depthWrite: false,
     });
-    const trailLine = new THREE.Line(this.trailGeo, this.trailMat);
-    this.root.add(trailLine);
+    this.trailMesh = new THREE.InstancedMesh(this.trailGeo, this.trailMat, this.trailMax);
+    this.trailMesh.frustumCulled = false;
+    for (let i = 0; i < this.trailMax; i += 1) {
+      this.trailDummy.position.set(0, -99, 0);
+      this.trailDummy.scale.setScalar(0);
+      this.trailDummy.updateMatrix();
+      this.trailMesh.setMatrixAt(i, this.trailDummy.matrix);
+    }
+    this.trailMesh.instanceMatrix.needsUpdate = true;
+    this.root.add(this.trailMesh);
 
-    // Clay footprint/bounce mark pool
+    // Clay footprint/bounce mark pool (square voxel decals)
     this.root.add(this.marksGroup);
-    const markGeo = new THREE.CircleGeometry(0.16, 12);
+    const markGeo = new THREE.PlaneGeometry(0.32, 0.32);
     for (let i = 0; i < 48; i += 1) {
       const mesh = new THREE.Mesh(
         markGeo,
@@ -99,33 +112,40 @@ export class CourtFX {
       this.marksGroup.add(mesh);
     }
 
-    // Particle pool (dust & sparks)
-    this.particlePositions = new Float32Array(this.maxParticles * 3);
-    this.particleColors = new Float32Array(this.maxParticles * 3);
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute('position', new THREE.BufferAttribute(this.particlePositions, 3));
-    pGeo.setAttribute('color', new THREE.BufferAttribute(this.particleColors, 3));
-    const pMat = new THREE.PointsMaterial({
-      size: 0.14,
-      vertexColors: true,
+    // Particle pool (instanced voxel cubes for dust & sparks)
+    this.particleGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+    const pMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.95,
       depthWrite: false,
     });
-    this.particlePoints = new THREE.Points(pGeo, pMat);
-    this.particlePoints.frustumCulled = false;
-    this.root.add(this.particlePoints);
+    this.particleMesh = new THREE.InstancedMesh(this.particleGeo, pMat, this.maxParticles);
+    this.particleMesh.frustumCulled = false;
+    const white = new THREE.Color(0xffffff);
+    for (let i = 0; i < this.maxParticles; i += 1) {
+      this.particleDummy.position.set(0, -99, 0);
+      this.particleDummy.scale.setScalar(0);
+      this.particleDummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this.particleDummy.matrix);
+      this.particleMesh.setColorAt(i, white);
+    }
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    this.root.add(this.particleMesh);
 
-    // Hawk-Eye 3D landing marker
+    // Hawk-Eye 3D landing marker (square pixel frame + square dot)
+    const hkRingGeo = new THREE.RingGeometry(0.22, 0.34, 4);
+    hkRingGeo.rotateZ(Math.PI / 4);
     this.hawkeyeRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.28, 32),
+      hkRingGeo,
       new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide }),
     );
     this.hawkeyeRing.rotation.x = -Math.PI / 2;
     this.hawkeyeRing.position.y = 0.03;
 
     this.hawkeyeDot = new THREE.Mesh(
-      new THREE.CircleGeometry(0.08, 18),
+      new THREE.PlaneGeometry(0.16, 0.16),
       new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide }),
     );
     this.hawkeyeDot.rotation.x = -Math.PI / 2;
@@ -153,11 +173,10 @@ export class CourtFX {
         vz: Math.sin(angle) * spd,
         life: 0,
         maxLife: 0.35 + Math.random() * 0.28,
+        cr: col.r,
+        cg: col.g,
+        cb: col.b,
       });
-      const idx = (this.particles.length - 1) * 3;
-      this.particleColors[idx] = col.r;
-      this.particleColors[idx + 1] = col.g;
-      this.particleColors[idx + 2] = col.b;
     }
   }
 
@@ -184,23 +203,28 @@ export class CourtFX {
     }
     pos.needsUpdate = true;
 
-    // 2. Ball trail
-    const trailPos = this.trailGeo.attributes.position as THREE.BufferAttribute;
+    // 2. Ball trail (voxel cubes, scaled up towards the ball)
     const len = ball.trail.length;
+    const active = ball.inPlay ? Math.min(this.trailMax, len) : 0;
     let isSpecial = false;
-    for (let i = 0; i < 24; i += 1) {
-      const pt = ball.trail[Math.max(0, len - 24 + i)];
-      if (pt) {
-        trailPos.setXYZ(i, pt.x, pt.z, pt.y);
+    for (let i = 0; i < this.trailMax; i += 1) {
+      if (i < active) {
+        const pt = ball.trail[Math.max(0, len - this.trailMax + i)]!;
         if (pt.special) isSpecial = true;
+        const t = active > 1 ? i / (active - 1) : 1;
+        this.trailDummy.position.set(pt.x, pt.z, pt.y);
+        this.trailDummy.rotation.set(i * 0.4, i * 0.25, i * 0.3);
+        this.trailDummy.scale.setScalar(0.35 + t * 0.75);
       } else {
-        trailPos.setXYZ(i, ball.x, ball.z, ball.y);
+        this.trailDummy.position.set(0, -99, 0);
+        this.trailDummy.scale.setScalar(0);
       }
+      this.trailDummy.updateMatrix();
+      this.trailMesh.setMatrixAt(i, this.trailDummy.matrix);
     }
-    trailPos.needsUpdate = true;
-    this.trailGeo.setDrawRange(0, ball.inPlay ? Math.min(24, len) : 0);
+    this.trailMesh.instanceMatrix.needsUpdate = true;
     this.trailMat.color.setHex(isSpecial ? 0xd6fe00 : 0xffffff);
-    this.trailMat.opacity = isSpecial ? 0.92 : 0.45;
+    this.trailMat.opacity = isSpecial ? 0.95 : 0.5;
 
     // 3. Clay court marks
     for (let i = 0; i < this.markMeshPool.length; i += 1) {
@@ -218,7 +242,7 @@ export class CourtFX {
       mat.opacity = Math.max(0, 0.52 * (1 - mark.age / 28));
     }
 
-    // 4. Particles
+    // 4. Particles (voxel cubes)
     for (let i = this.particles.length - 1; i >= 0; i -= 1) {
       const p = this.particles[i]!;
       p.life += dt;
@@ -235,17 +259,22 @@ export class CourtFX {
     for (let i = 0; i < this.maxParticles; i += 1) {
       const p = this.particles[i];
       if (p) {
-        this.particlePositions[i * 3] = p.x;
-        this.particlePositions[i * 3 + 1] = p.y;
-        this.particlePositions[i * 3 + 2] = p.z;
+        const remaining = 1 - p.life / p.maxLife;
+        this.particleDummy.position.set(p.x, p.y, p.z);
+        this.particleDummy.rotation.set(p.life * 9 + i, p.life * 7, i * 0.5);
+        this.particleDummy.scale.setScalar(0.55 + remaining * 0.75);
+        this.particleColor.setRGB(p.cr, p.cg, p.cb);
       } else {
-        this.particlePositions[i * 3] = 0;
-        this.particlePositions[i * 3 + 1] = -99;
-        this.particlePositions[i * 3 + 2] = 0;
+        this.particleDummy.position.set(0, -99, 0);
+        this.particleDummy.scale.setScalar(0);
+        this.particleColor.setRGB(1, 1, 1);
       }
+      this.particleDummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this.particleDummy.matrix);
+      this.particleMesh.setColorAt(i, this.particleColor);
     }
-    (this.particlePoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.particlePoints.geometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
 
     // 5. Hawk-Eye marker
     if (hawkeye.active) {
@@ -265,5 +294,7 @@ export class CourtFX {
     this.netGeo.dispose();
     this.netTexture.dispose();
     this.trailGeo.dispose();
+    this.particleGeo.dispose();
+    this.markMeshPool[0]?.geometry.dispose();
   }
 }

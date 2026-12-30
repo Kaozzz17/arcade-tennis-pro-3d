@@ -1,5 +1,5 @@
-import { COURT, SHOT_PROFILES, SURFACES } from '../core/constants';
-import type { BallState, MatchMode, ShotType, SurfaceId } from '../types/game';
+import { COURT, FISICA_BOLA, SHOT_PROFILES, SURFACES } from '../core/constants';
+import type { BallState, MatchMode, ShotType, SurfaceConfig, SurfaceId } from '../types/game';
 
 export interface BounceEvent {
   x: number;
@@ -94,6 +94,95 @@ export function evaluateLineCall(
   };
 }
 
+function limitar(valor: number, minimo: number, maximo: number): number {
+  return Math.min(maximo, Math.max(minimo, valor));
+}
+
+interface AceleracionAire {
+  ax: number;
+  ay: number;
+  az: number;
+}
+
+/**
+ * Arrastre + Magnus compartidos por la simulación, la predicción y el solver balístico.
+ * spinY > 0 (topspin) hunde la bola; spinY < 0 (slice) la sostiene y hace que flote.
+ */
+function calcularAceleracionAire(
+  vx: number,
+  vy: number,
+  vz: number,
+  spinX: number,
+  spinY: number,
+  gravedad: number,
+): AceleracionAire {
+  const velocidadAvance = Math.min(FISICA_BOLA.MAGNUS_VELOCIDAD_MAXIMA, Math.hypot(vx, vy));
+  const direccionAvance = vy >= 0 ? 1 : -1;
+  const magnusLateral = spinX * direccionAvance * velocidadAvance * FISICA_BOLA.MAGNUS_LATERAL;
+  const magnusVertical = -spinY * velocidadAvance * FISICA_BOLA.MAGNUS_VERTICAL;
+  return {
+    ax: magnusLateral - vx * FISICA_BOLA.ARRASTRE_AIRE,
+    ay: -vy * FISICA_BOLA.ARRASTRE_AIRE,
+    az: -gravedad + magnusVertical - vz * FISICA_BOLA.ARRASTRE_AIRE,
+  };
+}
+
+function decaerSpinAire(
+  dt: number,
+  spinX: number,
+  spinY: number,
+): { spinX: number; spinY: number } {
+  return {
+    spinX: spinX * Math.max(0, 1 - FISICA_BOLA.DECAIMIENTO_SPIN_AIRE_LATERAL * dt),
+    spinY: spinY * Math.max(0, 1 - FISICA_BOLA.DECAIMIENTO_SPIN_AIRE_VERTICAL * dt),
+  };
+}
+
+interface ResultadoBote {
+  vx: number;
+  vy: number;
+  vz: number;
+  spinX: number;
+  spinY: number;
+}
+
+/**
+ * Resuelve el bote con la restitución y fricción de la superficie.
+ * El topspin aumenta el bote vertical y el avance; el slice bota más bajo y frena.
+ * Nunca se añade energía horizontal: la retención queda limitada a 1.
+ */
+function calcularBote(
+  vx: number,
+  vy: number,
+  vz: number,
+  spinX: number,
+  spinY: number,
+  surf: SurfaceConfig,
+): ResultadoBote {
+  const efectoVertical =
+    spinY >= 0
+      ? spinY * FISICA_BOLA.EFECTO_TOPSPIN_BOTE
+      : spinY * FISICA_BOLA.EFECTO_BACKSPIN_BOTE;
+  const factorRestitucion = limitar(
+    1 + efectoVertical,
+    FISICA_BOLA.RESTITUCION_BOTE_EFECTO_MIN,
+    FISICA_BOLA.RESTITUCION_BOTE_EFECTO_MAX,
+  );
+  const retencionHorizontal = limitar(
+    surf.friction + spinY * FISICA_BOLA.EFECTO_SPIN_BOTE_HORIZONTAL,
+    FISICA_BOLA.RETENCION_BOTE_HORIZONTAL_MIN,
+    FISICA_BOLA.RETENCION_BOTE_HORIZONTAL_MAX,
+  );
+  const direccionAvance = vy >= 0 ? 1 : -1;
+  return {
+    vx: vx * retencionHorizontal + spinX * FISICA_BOLA.IMPULSO_LATERAL_BOTE * direccionAvance,
+    vy: vy * retencionHorizontal,
+    vz: Math.abs(vz) * surf.restitution * factorRestitucion,
+    spinX: spinX * FISICA_BOLA.DECAIMIENTO_SPIN_BOTE_LATERAL,
+    spinY: spinY * FISICA_BOLA.DECAIMIENTO_SPIN_BOTE_VERTICAL,
+  };
+}
+
 export function stepBallPhysics(
   ball: BallState,
   dt: number,
@@ -109,20 +198,21 @@ export function stepBallPhysics(
 
   const surf = SURFACES[surface];
   const g = getShotGravity(ball.shotType);
-  const substeps = 4;
+  const substeps = FISICA_BOLA.SUBPASOS_INTEGRACION;
   const subDt = dt / substeps;
 
   for (let s = 0; s < substeps; s += 1) {
     const prevY = ball.y;
     const prevZ = ball.z;
 
-    // Magnus lateral acceleration from spinX (proportional to forward speed)
-    const magnusAccelX = ball.spinX * Math.sign(ball.vy || 1) * Math.min(18, Math.abs(ball.vy)) * 0.14;
-    const drag = 0.015;
+    const aire = calcularAceleracionAire(ball.vx, ball.vy, ball.vz, ball.spinX, ball.spinY, g);
+    ball.vx += aire.ax * subDt;
+    ball.vy += aire.ay * subDt;
+    ball.vz += aire.az * subDt;
 
-    ball.vx += (magnusAccelX - ball.vx * drag) * subDt;
-    ball.vy -= ball.vy * drag * subDt;
-    ball.vz -= g * subDt;
+    const giro = decaerSpinAire(subDt, ball.spinX, ball.spinY);
+    ball.spinX = giro.spinX;
+    ball.spinY = giro.spinY;
 
     ball.x += ball.vx * subDt;
     ball.y += ball.vy * subDt;
@@ -137,19 +227,30 @@ export function stepBallPhysics(
       const crossZ = prevZ + (ball.z - prevZ) * t;
       const netH = getNetHeightAt(crossX);
 
-      if (Math.abs(crossX) <= COURT.DOUBLES_HALF_X + 0.5 && crossZ < netH) {
-        const clippedTop = crossZ >= netH - 0.14 && Math.abs(ball.vy) > 6;
+      if (
+        Math.abs(crossX) <= COURT.DOUBLES_HALF_X + FISICA_BOLA.RED_MARGEN_LATERAL &&
+        crossZ < netH
+      ) {
+        const clippedTop =
+          crossZ >= netH - FISICA_BOLA.RED_ZONA_CINTA &&
+          Math.abs(ball.vy) > FISICA_BOLA.RED_VELOCIDAD_MINIMA_CINTA;
         ball.netTouched = true;
         if (clippedTop) {
-          ball.vy *= 0.62;
-          ball.vz = Math.max(2.1, ball.vz * 0.45 + 1.8);
-          ball.z = netH + 0.04;
+          ball.vy *= FISICA_BOLA.RED_CINTA_RESTITUCION_VERTICAL;
+          ball.vz = Math.max(
+            FISICA_BOLA.RED_CINTA_VELOCIDAD_MINIMA,
+            ball.vz * FISICA_BOLA.RED_CINTA_REDIRECCION + FISICA_BOLA.RED_CINTA_EMPUJE,
+          );
+          ball.z = netH + FISICA_BOLA.RED_CINTA_ALTURA;
           netEvent = { hit: true, clippedTop: true, x: crossX, z: crossZ };
         } else {
-          ball.vy *= -0.18;
-          ball.vx *= 0.45;
-          ball.vz = Math.min(1.2, Math.abs(ball.vz) * 0.25);
-          ball.y = prevY > 0 ? 0.08 : -0.08;
+          ball.vy *= FISICA_BOLA.RED_GOLPE_RESTITUCION;
+          ball.vx *= FISICA_BOLA.RED_GOLPE_RETENCION_LATERAL;
+          ball.vz = Math.min(
+            FISICA_BOLA.RED_GOLPE_TOPE_FRONTAL,
+            Math.abs(ball.vz) * FISICA_BOLA.RED_GOLPE_RETENCION_FRONTAL,
+          );
+          ball.y = prevY > 0 ? FISICA_BOLA.RED_GOLPE_ALTURA : -FISICA_BOLA.RED_GOLPE_ALTURA;
           netEvent = { hit: true, clippedTop: false, x: crossX, z: crossZ };
         }
       }
@@ -160,16 +261,12 @@ export function stepBallPhysics(
       ball.z = COURT.BALL_RADIUS;
       const impactSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
 
-      // Surface restitution & friction + topspin/backspin effect
-      const spinBounceMod = 1 + ball.spinY * 0.08;
-      ball.vz = Math.abs(ball.vz) * surf.restitution * spinBounceMod;
-      const speedKick = surf.friction + ball.spinY * 0.06;
-      ball.vx *= Math.min(1.06, Math.max(0.7, speedKick));
-      ball.vy *= Math.min(1.08, Math.max(0.7, speedKick));
-      // Lateral kick from slice/special spinX on bounce
-      ball.vx += ball.spinX * 0.52 * (ball.vy >= 0 ? 1 : -1);
-      ball.spinX *= 0.62;
-      ball.spinY *= 0.68;
+      const bote = calcularBote(ball.vx, ball.vy, ball.vz, ball.spinX, ball.spinY, surf);
+      ball.vx = bote.vx;
+      ball.vy = bote.vy;
+      ball.vz = bote.vz;
+      ball.spinX = bote.spinX;
+      ball.spinY = bote.spinY;
 
       const side: 0 | 1 = ball.y >= 0 ? 0 : 1;
       const call = evaluateLineCall(
@@ -203,10 +300,10 @@ export function stepBallPhysics(
         side,
       });
 
-      if (Math.abs(ball.vz) < 1.1) {
+      if (Math.abs(ball.vz) < FISICA_BOLA.VELOCIDAD_REPOSO_VERTICAL) {
         ball.vz = 0;
-        ball.vx *= 0.85;
-        ball.vy *= 0.85;
+        ball.vx *= FISICA_BOLA.FRICCION_REPOSO;
+        ball.vy *= FISICA_BOLA.FRICCION_REPOSO;
       }
     }
   }
@@ -222,9 +319,146 @@ export interface SolvedTrajectory {
   speedKmh: number;
 }
 
+interface SimulacionVuelo {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  spinX: number;
+  spinY: number;
+  zEnRed: number | null;
+  xEnRed: number | null;
+}
+
 /**
- * Calcula una trayectoria balística determinista con compensación Magnus para alcanzar (targetX, targetY)
- * superando la red con al menos MIN_CLEAR_Y de margen.
+ * Integra un vuelo libre con las mismas ecuaciones que stepBallPhysics para que
+ * el solver, la predicción y la simulación real coincidan.
+ */
+function simularVueloLibre(
+  inicio: { x: number; y: number; z: number; vx: number; vy: number; vz: number; spinX: number; spinY: number },
+  duracion: number,
+  gravedad: number,
+): SimulacionVuelo {
+  const pasos = Math.min(
+    FISICA_BOLA.SUBPASOS_SOLVER_MAX,
+    Math.max(
+      FISICA_BOLA.SUBPASOS_SOLVER_MIN,
+      Math.ceil(duracion / FISICA_BOLA.PASO_INTEGRACION_SOLVER),
+    ),
+  );
+  const dt = duracion / pasos;
+
+  let { x, y, z, vx, vy, vz, spinX, spinY } = inicio;
+  let zEnRed: number | null = null;
+  let xEnRed: number | null = null;
+
+  for (let i = 0; i < pasos; i += 1) {
+    const prevX = x;
+    const prevY = y;
+    const prevZ = z;
+
+    const aire = calcularAceleracionAire(vx, vy, vz, spinX, spinY, gravedad);
+    vx += aire.ax * dt;
+    vy += aire.ay * dt;
+    vz += aire.az * dt;
+
+    const giro = decaerSpinAire(dt, spinX, spinY);
+    spinX = giro.spinX;
+    spinY = giro.spinY;
+
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+
+    if (zEnRed === null && ((prevY > 0 && y <= 0) || (prevY < 0 && y >= 0))) {
+      const denom = Math.abs(y - prevY) || 1e-6;
+      const t = Math.abs(prevY) / denom;
+      xEnRed = prevX + (x - prevX) * t;
+      zEnRed = prevZ + (z - prevZ) * t;
+    }
+  }
+
+  return { x, y, z, vx, vy, vz, spinX, spinY, zEnRed, xEnRed };
+}
+
+interface VelocidadResuelta {
+  vx: number;
+  vy: number;
+  vz: number;
+  zEnRed: number | null;
+  xEnRed: number | null;
+}
+
+function resolverVelocidadParaTiempo(
+  params: {
+    startX: number;
+    startY: number;
+    startZ: number;
+    targetX: number;
+    targetY: number;
+    spinX: number;
+    spinY: number;
+  },
+  gravedad: number,
+  vuelo: number,
+): VelocidadResuelta {
+  const dx = params.targetX - params.startX;
+  const dy = params.targetY - params.startY;
+  let vx = dx / vuelo;
+  let vy = dy / vuelo;
+  let vz =
+    (COURT.BALL_RADIUS - params.startZ + 0.5 * gravedad * vuelo * vuelo) / vuelo;
+
+  let simulacion = simularVueloLibre(
+    {
+      x: params.startX,
+      y: params.startY,
+      z: params.startZ,
+      vx,
+      vy,
+      vz,
+      spinX: params.spinX,
+      spinY: params.spinY,
+    },
+    vuelo,
+    gravedad,
+  );
+
+  for (let i = 0; i < FISICA_BOLA.ITERACIONES_SOLVER; i += 1) {
+    vx -= (simulacion.x - params.targetX) / vuelo;
+    vy -= (simulacion.y - params.targetY) / vuelo;
+    vz -= (simulacion.z - COURT.BALL_RADIUS) / vuelo;
+
+    simulacion = simularVueloLibre(
+      {
+        x: params.startX,
+        y: params.startY,
+        z: params.startZ,
+        vx,
+        vy,
+        vz,
+        spinX: params.spinX,
+        spinY: params.spinY,
+      },
+      vuelo,
+      gravedad,
+    );
+  }
+
+  return {
+    vx,
+    vy,
+    vz,
+    zEnRed: simulacion.zEnRed,
+    xEnRed: simulacion.xEnRed,
+  };
+}
+
+/**
+ * Calcula una trayectoria determinista con arrastre y Magnus que aterriza en
+ * (targetX, targetY) superando la red con el margen arcClear del perfil de golpe.
  */
 export function solveBallisticShot(params: {
   startX: number;
@@ -234,60 +468,72 @@ export function solveBallisticShot(params: {
   targetY: number;
   shotType: ShotType;
   spinX: number;
+  spinY?: number;
   speedScale?: number;
 }): SolvedTrajectory {
   const profile = SHOT_PROFILES[params.shotType];
   const g = getShotGravity(params.shotType);
+  const spinY = params.spinY ?? profile.spinY;
   const dx = params.targetX - params.startX;
   const dy = params.targetY - params.startY;
   const dist = Math.max(2.0, Math.hypot(dx, dy));
 
-  const speed = Math.max(8.5, profile.speed * (params.speedScale ?? 1));
+  const speed = Math.max(
+    FISICA_BOLA.VELOCIDAD_MINIMA_LANZAMIENTO,
+    profile.speed * (params.speedScale ?? 1),
+  );
   let flightTime = dist / speed;
 
-  // Ensure sufficient vertical apex to clear net comfortably
   const crossingNet = params.startY * params.targetY < 0;
+  const netXFrac = Math.abs(params.startY) / Math.max(0.01, Math.abs(dy));
+
+  let resuelta = resolverVelocidadParaTiempo(
+    {
+      startX: params.startX,
+      startY: params.startY,
+      startZ: params.startZ,
+      targetX: params.targetX,
+      targetY: params.targetY,
+      spinX: params.spinX,
+      spinY,
+    },
+    g,
+    flightTime,
+  );
+
   if (crossingNet) {
-    const tNet = Math.abs(params.startY) / Math.max(0.01, Math.abs(dy));
-    const netX = params.startX + dx * tNet;
-    const minNetZ = getNetHeightAt(netX) + COURT.MIN_CLEAR_Y + (params.shotType === 'lob' ? 2.4 : 0);
-
-    const calcVz = (T: number): number => (0 - params.startZ + 0.5 * g * T * T) / T;
-    const calcZAtNet = (T: number): number => {
-      const vz0 = calcVz(T);
-      const tAbs = T * tNet;
-      return params.startZ + vz0 * tAbs - 0.5 * g * tAbs * tAbs;
-    };
-
     let guard = 0;
-    while (calcZAtNet(flightTime) < minNetZ && guard < 24) {
-      flightTime *= 1.06;
+    while (guard < FISICA_BOLA.RED_ITERACIONES_MAX) {
+      const xRed = resuelta.xEnRed ?? params.startX + dx * netXFrac;
+      const alturaMinima = getNetHeightAt(xRed) + profile.arcClear;
+      if (resuelta.zEnRed === null || resuelta.zEnRed >= alturaMinima) break;
+      flightTime *= FISICA_BOLA.RED_PASO_CORRECCION;
+      resuelta = resolverVelocidadParaTiempo(
+        {
+          startX: params.startX,
+          startY: params.startY,
+          startZ: params.startZ,
+          targetX: params.targetX,
+          targetY: params.targetY,
+          spinX: params.spinX,
+          spinY,
+        },
+        g,
+        flightTime,
+      );
       guard += 1;
     }
   }
 
-  // Compensate slightly for Magnus lateral drift so the ball lands where aimed
-  const vyApprox = dy / flightTime;
-  const magnusDrift =
-    0.5 *
-    params.spinX *
-    Math.sign(vyApprox || 1) *
-    Math.min(18, Math.abs(vyApprox)) *
-    0.14 *
-    flightTime *
-    flightTime;
-
-  const vx = (dx - magnusDrift) / flightTime;
-  const vy = dy / flightTime;
-  const vz = Math.max(
-    params.shotType === 'smash' ? -6.5 : 0.6,
-    (COURT.BALL_RADIUS - params.startZ + 0.5 * g * flightTime * flightTime) / flightTime +
-      (params.shotType === 'lob' ? 0.55 : 0),
-  );
-
+  const { vx, vy, vz } = resuelta;
   const launchSpeed = Math.hypot(vx, vy, vz);
-  // Scale to realistic ATP km/h presentation
-  const speedKmh = Math.min(238, Math.max(58, Math.round(launchSpeed * 5.65)));
+  const speedKmh = Math.min(
+    FISICA_BOLA.VELOCIDAD_KMH_MAX,
+    Math.max(
+      FISICA_BOLA.VELOCIDAD_KMH_MIN,
+      Math.round(launchSpeed * FISICA_BOLA.ESCALA_VELOCIDAD_KMH),
+    ),
+  );
 
   return { vx, vy, vz, flightTime, speedKmh };
 }
@@ -308,12 +554,12 @@ export interface PredictedLanding {
 export function predictBallLanding(
   ball: BallState,
   surface: SurfaceId,
-  maxTime = 3.2,
+  maxTime: number = FISICA_BOLA.TIEMPO_PREDICCION_MAX,
   interceptY?: number,
 ): PredictedLanding {
   const surf = SURFACES[surface];
   const g = getShotGravity(ball.shotType);
-  const dt = 0.016;
+  const dt = FISICA_BOLA.PASO_PREDICCION;
   const steps = Math.ceil(maxTime / dt);
 
   let x = ball.x;
@@ -338,11 +584,14 @@ export function predictBallLanding(
     const t = i * dt;
     const prevY = y;
 
-    const magnusAccelX = spinX * Math.sign(vy || 1) * Math.min(18, Math.abs(vy)) * 0.14;
-    const drag = 0.015;
-    vx += (magnusAccelX - vx * drag) * dt;
-    vy -= vy * drag * dt;
-    vz -= g * dt;
+    const aire = calcularAceleracionAire(vx, vy, vz, spinX, spinY, g);
+    vx += aire.ax * dt;
+    vy += aire.ay * dt;
+    vz += aire.az * dt;
+
+    const giro = decaerSpinAire(dt, spinX, spinY);
+    spinX = giro.spinX;
+    spinY = giro.spinY;
 
     x += vx * dt;
     y += vy * dt;
@@ -350,7 +599,10 @@ export function predictBallLanding(
 
     if (!hitNet && ((prevY > 0 && y <= 0) || (prevY < 0 && y >= 0))) {
       const netH = getNetHeightAt(x);
-      if (Math.abs(x) <= COURT.DOUBLES_HALF_X + 0.5 && z < netH - 0.12) {
+      if (
+        Math.abs(x) <= COURT.DOUBLES_HALF_X + FISICA_BOLA.RED_MARGEN_LATERAL &&
+        z < netH - FISICA_BOLA.RED_MARGEN_PREDICCION
+      ) {
         hitNet = true;
       }
     }
@@ -363,13 +615,12 @@ export function predictBallLanding(
         bounceY = y;
         bounceTime = t;
       }
-      vz = Math.abs(vz) * surf.restitution * (1 + spinY * 0.08);
-      const kick = surf.friction + spinY * 0.06;
-      vx *= Math.min(1.06, Math.max(0.7, kick));
-      vy *= Math.min(1.08, Math.max(0.7, kick));
-      vx += spinX * 0.52 * (vy >= 0 ? 1 : -1);
-      spinX *= 0.62;
-      spinY *= 0.68;
+      const bote = calcularBote(vx, vy, vz, spinX, spinY, surf);
+      vx = bote.vx;
+      vy = bote.vy;
+      vz = bote.vz;
+      spinX = bote.spinX;
+      spinY = bote.spinY;
     }
 
     if (!intercepted && interceptY !== undefined) {

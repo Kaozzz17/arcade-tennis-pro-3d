@@ -1,4 +1,4 @@
-import { COURT, DIFF_MODS } from '../core/constants';
+import { COURT, DIFF_MODS, ESTAMINA } from '../core/constants';
 import type {
   ActorState,
   BallState,
@@ -20,8 +20,12 @@ export function clamp(val: number, min: number, max: number): number {
  */
 export function getPrecisionFactor(actor: Pick<ActorState, 'stats' | 'stamina' | 'offBalance'>): number {
   const basePre = Number.isFinite(actor.stats.pre) ? clamp(actor.stats.pre, 0.2, 1.25) : 0.6;
-  const stamina = Number.isFinite(actor.stamina) ? clamp(actor.stamina, 0, 100) : 100;
-  const fatiguePenalty = stamina < 55 ? ((55 - stamina) / 55) * 0.36 : 0;
+  const stamina = Number.isFinite(actor.stamina) ? clamp(actor.stamina, 0, ESTAMINA.MAX) : ESTAMINA.MAX;
+  const fatiguePenalty =
+    stamina < ESTAMINA.UMBRAL_BAJO
+      ? ((ESTAMINA.UMBRAL_BAJO - stamina) / ESTAMINA.UMBRAL_BAJO) *
+        ESTAMINA.PENALIZACION_PRECISION_MAX
+      : 0;
   const posturePenalty = clamp(actor.offBalance ?? 0, 0, 1) * 0.22;
   return clamp(basePre * (1 - fatiguePenalty - posturePenalty), 0.32, 1.2);
 }
@@ -29,7 +33,12 @@ export function getPrecisionFactor(actor: Pick<ActorState, 'stats' | 'stamina' |
 export function getMobilityFactor(actor: Pick<ActorState, 'stats' | 'stamina' | 'difficulty'>): number {
   const diff = DIFF_MODS[actor.difficulty];
   const vel = Number.isFinite(actor.stats.vel) ? clamp(actor.stats.vel, 0.2, 1.25) : 0.65;
-  const staminaPenalty = actor.stamina < 55 ? ((55 - actor.stamina) / 55) * 0.26 : 0;
+  const stamina = Number.isFinite(actor.stamina) ? clamp(actor.stamina, 0, ESTAMINA.MAX) : ESTAMINA.MAX;
+  const staminaPenalty =
+    stamina < ESTAMINA.UMBRAL_BAJO
+      ? ((ESTAMINA.UMBRAL_BAJO - stamina) / ESTAMINA.UMBRAL_BAJO) *
+        ESTAMINA.PENALIZACION_MOVILIDAD_MAX
+      : 0;
   return clamp((0.68 + vel * 0.52) * diff.speed * (1 - staminaPenalty), 0.55, 1.55);
 }
 

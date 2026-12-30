@@ -1,4 +1,12 @@
-import { COURT, SHOT_PROFILES, SURFACES } from '../core/constants';
+import {
+  COURT,
+  ESTAMINA,
+  FISICA_BOLA,
+  SAQUE,
+  SHOT_PROFILES,
+  SURFACES,
+  TIMING_GOLPE,
+} from '../core/constants';
 import type {
   ActorState,
   BallState,
@@ -10,12 +18,20 @@ import type {
   MatchConfig,
   MatchStats,
   MatchSummary,
+  ResultadoTiming,
   ScoreState,
   ShotType,
   TimingQuality,
 } from '../types/game';
 import { clamp, decideAIAction, getMobilityFactor, getPrecisionFactor } from './ia';
 import { solveBallisticShot, stepBallPhysics } from './physics';
+import {
+  evaluarTiming,
+  valorRepresentativoTiming,
+  valorTimingGolpe,
+  valorTimingSaque,
+  ventanaTimingPorEstamina,
+} from './timing';
 
 export type MatchPhase =
   | 'serving'
@@ -109,6 +125,13 @@ export class TennisMatch {
   lastCall: LastCallInfo | null = null;
   serveAimOffset = 0;
   serveTimingPhase = 0;
+  serveTossActive = false;
+  serveTossTime = 0;
+  ultimoTiming: ResultadoTiming = {
+    calidad: 'perfecto',
+    valorNormalizado: 0,
+    timestamp: 0,
+  };
   pendingEvents: MatchEvent[] = [];
   netRipple = { active: false, x: 0, intensity: 0, age: 0 };
   timingHud = {
@@ -119,7 +142,7 @@ export class TennisMatch {
     goodStart: 0.28,
     goodEnd: 0.72,
     label: '',
-    quality: 'good' as TimingQuality,
+    quality: 'perfecto' as TimingQuality,
   };
   playerOrder: DoublesOrder = 'back';
   replayCooldown = 0;
@@ -149,7 +172,7 @@ export class TennisMatch {
         vx: 0,
         vy: 0,
         facing: a.team === 0 ? Math.PI : 0,
-        stamina: 100,
+        stamina: ESTAMINA.MAX,
         con: 25,
         charge: 0,
         charging: false,
@@ -157,7 +180,7 @@ export class TennisMatch {
         isPowerShot: false,
         swingTimer: 0,
         swingType: 'flat',
-        swingQuality: 'good',
+        swingQuality: 'perfecto',
         diveTimer: 0,
         diveDirX: 0,
         diveDirY: 0,
@@ -256,6 +279,9 @@ export class TennisMatch {
     this.rallyHits = 0;
     this.serveAimOffset = 0;
     this.serveTimingPhase = 0;
+    this.serveTossActive = false;
+    this.serveTossTime = 0;
+    this.timingHud.visible = false;
     this.ball.inPlay = false;
     this.ball.serveActive = false;
     this.ball.totalBounces = 0;
@@ -275,6 +301,7 @@ export class TennisMatch {
       actor.vy = 0;
       actor.charging = false;
       actor.charge = 0;
+      actor.isPowerShot = false;
       actor.swingTimer = 0;
       actor.diveTimer = 0;
       actor.slideTimer = 0;
@@ -306,7 +333,7 @@ export class TennisMatch {
 
     this.ball.x = server.x + (server.team === 0 ? 0.35 : -0.35);
     this.ball.y = server.y - (server.team === 0 ? 0.32 : -0.32);
-    this.ball.z = 1.05;
+    this.ball.z = SAQUE.ALTURA_MANO;
   }
 
   private emit(ev: MatchEvent): void {
@@ -319,7 +346,7 @@ export class TennisMatch {
     return out;
   }
 
-  step(rawDt: number, input: GameInputState): void {
+  step(rawDt: number, input: GameInputState, inputRemoto?: GameInputState): void {
     const dt = Math.min(0.05, Math.max(0, rawDt));
     if (dt === 0) return;
 
@@ -394,6 +421,16 @@ export class TennisMatch {
       this.triggerChallenge(0);
     }
 
+    if (
+      inputRemoto?.challengePressed &&
+      this.phase === 'point_over' &&
+      this.lastCall?.challengeable &&
+      this.lastCall.challengedBy === null &&
+      this.score.challengesLeft[1] > 0
+    ) {
+      this.triggerChallenge(1);
+    }
+
     // Actor cooldowns & stamina regen
     for (const actor of this.actors) {
       actor.swingTimer = Math.max(0, actor.swingTimer - effDt);
@@ -402,12 +439,18 @@ export class TennisMatch {
       actor.splitStepTimer = Math.max(0, actor.splitStepTimer - effDt);
       actor.hitCooldown = Math.max(0, actor.hitCooldown - effDt);
       actor.celebrationTimer = Math.max(0, actor.celebrationTimer - effDt);
-      const regen = actor.team === 0 && this.phase === 'serving' ? 14 : 6.5;
-      if (Math.hypot(actor.vx, actor.vy) < 0.8) {
-        actor.stamina = Math.min(100, actor.stamina + regen * effDt);
+      const velocidad = Math.hypot(actor.vx, actor.vy);
+      const moviendo = velocidad >= ESTAMINA.UMBRAL_MOVIMIENTO;
+      const regen = actor.charging
+        ? 0
+        : this.phase === 'point_over'
+          ? ESTAMINA.REGEN_ENTRE_PUNTOS
+          : moviendo
+            ? ESTAMINA.REGEN_MOVIMIENTO
+            : ESTAMINA.REGEN_REPOSO;
+      actor.stamina = Math.min(ESTAMINA.MAX, actor.stamina + regen * effDt);
+      if (!moviendo || this.phase === 'point_over') {
         actor.offBalance = Math.max(0, actor.offBalance - effDt * 3.8);
-      } else {
-        actor.stamina = Math.min(100, actor.stamina + 2.2 * effDt);
       }
     }
 
@@ -438,12 +481,12 @@ export class TennisMatch {
     }
 
     if (this.phase === 'serving') {
-      this.stepServing(effDt, input);
+      this.stepServing(effDt, input, inputRemoto);
       return;
     }
 
     // Rally phase
-    this.stepRally(effDt, input);
+    this.stepRally(effDt, input, inputRemoto);
   }
 
   private stepBallDuringDead(dt: number): void {
@@ -454,79 +497,142 @@ export class TennisMatch {
     }
   }
 
-  private stepServing(dt: number, input: GameInputState): void {
+  private stepServing(dt: number, input: GameInputState, inputRemoto?: GameInputState): void {
     const server = this.getServerActor();
     this.phaseTimer = Math.max(0, this.phaseTimer - dt);
-    this.serveTimingPhase += dt * 1.9;
-    const osc = 0.5 + 0.5 * Math.sin(this.serveTimingPhase * Math.PI);
 
     if (server.controller === 'human') {
-      // Allow subtle aiming left/right inside the service box
-      this.serveAimOffset = clamp(this.serveAimOffset + input.moveX * dt * 2.4, -1.8, 1.8);
-      this.ball.x = server.x + 0.35;
-      this.ball.y = server.y - 0.32;
-      this.ball.z = 1.05 + (input.flatHeld || input.topspinHeld ? 0.55 * osc : 0);
+      const control = server.team === 0 ? input : inputRemoto;
+      if (!control) return;
+      // Dirección del saque: izquierda/derecha dentro del cuadro de servicio
+      this.serveAimOffset = clamp(
+        this.serveAimOffset + control.moveX * dt * SAQUE.VELOCIDAD_AIM,
+        -SAQUE.LIMITE_AIM,
+        SAQUE.LIMITE_AIM,
+      );
+      this.ball.x = server.x + (server.team === 0 ? 0.35 : -0.35);
+      this.ball.y = server.y - (server.team === 0 ? 0.32 : -0.32);
 
+      const shotPressed =
+        control.flatPressed || control.topspinPressed || control.lobPressed || control.slicePressed;
+      const ventana = ventanaTimingPorEstamina(
+        server.stamina,
+        SAQUE.RADIO_PERFECTO,
+        SAQUE.RADIO_BUENO,
+      );
+
+      if (!this.serveTossActive) {
+        this.ball.z = SAQUE.ALTURA_MANO;
+        this.serveTossTime = 0;
+        this.timingHud.visible = true;
+        this.timingHud.cursor = 0;
+        this.timingHud.perfectStart = 0.5 - ventana.radioPerfecto * 0.5;
+        this.timingHud.perfectEnd = 0.5 + ventana.radioPerfecto * 0.5;
+        this.timingHud.goodStart = 0.5 - ventana.radioBueno * 0.5;
+        this.timingHud.goodEnd = 0.5 + ventana.radioBueno * 0.5;
+        this.timingHud.label = this.ball.isSecondServe
+          ? '2º SAQUE · LANZA'
+          : '1º SAQUE · LANZA';
+
+        // Paso 1: pulsar un botón de golpeo inicia el lanzamiento
+        if (shotPressed) {
+          this.serveTossActive = true;
+          this.serveTossTime = 0;
+        }
+        return;
+      }
+
+      // Paso 2: la bola sube y baja; golpear cerca del ápex da el timing óptimo
+      this.serveTossTime += dt;
+      const t = this.serveTossTime;
+      const gToss =
+        (2 * (SAQUE.ALTURA_APEX - SAQUE.ALTURA_MANO)) / (SAQUE.TIEMPO_APEX * SAQUE.TIEMPO_APEX);
+      this.ball.z = Math.max(
+        SAQUE.ALTURA_MANO * 0.7,
+        SAQUE.ALTURA_MANO + gToss * SAQUE.TIEMPO_APEX * t - 0.5 * gToss * t * t,
+      );
+
+      const valor = valorTimingSaque(t);
       this.timingHud.visible = true;
-      this.timingHud.cursor = osc;
-      this.timingHud.perfectStart = 0.43;
-      this.timingHud.perfectEnd = 0.57;
-      this.timingHud.goodStart = 0.28;
-      this.timingHud.goodEnd = 0.72;
-      this.timingHud.label = this.ball.isSecondServe ? '2º SAQUE' : '1º SAQUE';
+      this.timingHud.cursor = clamp(0.5 + valor * 0.5, 0, 1);
+      this.timingHud.perfectStart = 0.5 - ventana.radioPerfecto * 0.5;
+      this.timingHud.perfectEnd = 0.5 + ventana.radioPerfecto * 0.5;
+      this.timingHud.goodStart = 0.5 - ventana.radioBueno * 0.5;
+      this.timingHud.goodEnd = 0.5 + ventana.radioBueno * 0.5;
+      this.timingHud.label = this.ball.isSecondServe
+        ? '2º SAQUE · GOLPEA'
+        : '1º SAQUE · GOLPEA';
 
-      const released = input.flatReleased || input.topspinReleased || input.lobReleased;
-      if (released && this.phaseTimer <= 0) {
-        const serveType: ShotType = input.topspinReleased
-          ? input.downHeld
-            ? 'slice'
-            : 'topspin'
-          : input.lobReleased
-            ? 'topspin'
-            : 'flat';
-        const quality = this.evaluateTiming(osc, 0.43, 0.57, 0.28, 0.72);
-        this.executeServe(server, serveType, quality);
+      if (shotPressed) {
+        let serveType: ShotType = 'flat';
+        if (control.flatPressed) serveType = 'flat';
+        else if (control.topspinPressed) serveType = 'topspin';
+        else if (control.slicePressed || control.lobPressed) serveType = 'slice';
+        const evaluacion = evaluarTiming(
+          valor,
+          server.stamina,
+          SAQUE.RADIO_PERFECTO,
+          SAQUE.RADIO_BUENO,
+        );
+        this.serveTossActive = false;
+        this.serveTossTime = 0;
+        this.executeServe(server, serveType, evaluacion.calidad, evaluacion.valorNormalizado);
+        return;
+      }
+
+      if (t > SAQUE.DURACION_MAX_TOSQUISTA) {
+        // Lanzamiento abandonado: se repite sin penalización
+        this.serveTossActive = false;
+        this.serveTossTime = 0;
+        this.ball.z = SAQUE.ALTURA_MANO;
+        this.timingHud.visible = false;
       }
     } else {
       this.timingHud.visible = false;
-      // AI serves quickly in demo or match
-      const delay = this.config.context === 'demo' ? 0.45 : 0.75;
-      this.serveTimingPhase += dt * 0.5;
-      if (this.serveTimingPhase > delay * 2.2) {
-        const serveType: ShotType =
-          server.style === 'sacador' || this.rng() < 0.55
-            ? 'flat'
-            : this.rng() < 0.5
-              ? 'slice'
-              : 'topspin';
-        const qRoll = this.rng();
-        const quality: TimingQuality =
-          server.difficulty === 'leyenda' && qRoll < 0.45
-            ? 'perfect'
-            : qRoll < 0.85
-              ? 'good'
-              : 'early';
-        this.serveAimOffset = (this.rng() * 2 - 1) * 1.4;
-        this.executeServe(server, serveType, quality);
+      const delay =
+        this.config.context === 'demo' ? SAQUE.IA_DELAY_DEMO : SAQUE.IA_DELAY_PARTIDO;
+      this.serveTimingPhase += dt;
+      if (this.serveTimingPhase >= delay) {
+        let serveType: ShotType;
+        if (this.ball.isSecondServe) {
+          const r = this.rng();
+          serveType = r < 0.58 ? 'topspin' : r < 0.94 ? 'slice' : 'flat';
+        } else if (server.style === 'sacador' || this.rng() < 0.55) {
+          serveType = 'flat';
+        } else {
+          serveType = this.rng() < 0.5 ? 'slice' : 'topspin';
+        }
+        const quality = this.elegirCalidadTimingIA(server);
+        this.serveAimOffset = (this.rng() * 2 - 1) * SAQUE.LIMITE_AIM * 0.8;
+        this.ball.z = SAQUE.ALTURA_GOLPEO_DEFECTO;
+        this.executeServe(
+          server,
+          serveType,
+          quality,
+          valorRepresentativoTiming(quality),
+        );
       }
     }
   }
 
-  private evaluateTiming(
-    cursor: number,
-    pStart: number,
-    pEnd: number,
-    gStart: number,
-    gEnd: number,
-  ): TimingQuality {
-    if (cursor >= pStart && cursor <= pEnd) return 'perfect';
-    if (cursor >= gStart && cursor <= gEnd) return 'good';
-    return cursor < pStart ? 'early' : 'late';
-  }
-
-  executeServe(server: ActorState, shotType: ShotType, quality: TimingQuality): void {
+  executeServe(
+    server: ActorState,
+    shotType: ShotType,
+    quality: TimingQuality,
+    valorNormalizado?: number,
+  ): void {
     this.phase = 'rally';
     this.timingHud.visible = false;
+    this.serveTossActive = false;
+    this.serveTossTime = 0;
+    this.registrarTiming(quality, valorNormalizado);
+
+    const esSegundoSaque = this.ball.isSecondServe;
+    const alturaGolpeo =
+      this.ball.z >= SAQUE.ALTURA_MINIMA_GOLPEO
+        ? Math.min(SAQUE.ALTURA_APEX + SAQUE.MARGEN_ALTURA_MAX, this.ball.z)
+        : SAQUE.ALTURA_GOLPEO_DEFECTO;
+
     this.ball.inPlay = true;
     this.ball.serveActive = true;
     this.ball.lastTeam = server.team;
@@ -538,7 +644,7 @@ export class TennisMatch {
     this.ball.firstBouncePos = null;
     this.ball.age = 0;
 
-    if (!this.ball.isSecondServe && server.team === 0) {
+    if (!esSegundoSaque && server.team === 0) {
       this.stats.firstServesTotal += 1;
     }
 
@@ -548,56 +654,94 @@ export class TennisMatch {
       server.team === 0 ? (isDeuce ? -2.0 : 2.0) : isDeuce ? 2.0 : -2.0;
 
     const preFactor = getPrecisionFactor(server);
-    const qualityMult = quality === 'perfect' ? 1.15 : quality === 'good' ? 1.0 : 0.88;
-    const secondServeSafety = this.ball.isSecondServe ? 0.86 : 1.0;
+    const configSaque = esSegundoSaque ? SAQUE.SEGUNDO_SAQUE : SAQUE.PRIMER_SAQUE;
+    const qualitySpeed = SAQUE.MULT_VELOCIDAD_CALIDAD[quality];
 
+    // Diferencia real 1º vs 2º saque: velocidad, dispersión y margen al servicio
     const riskSpread =
-      (quality === 'early' || quality === 'late' ? 0.85 : quality === 'perfect' ? 0.18 : 0.42) /
+      (SAQUE.DISPERSION_CALIDAD[quality] * configSaque.DISPERSION) /
       Math.max(0.55, preFactor);
+    let aimX =
+      boxCenterX +
+      this.serveAimOffset +
+      (this.rng() * 2 - 1) * riskSpread;
+    let aimY = sideSign * (COURT.SERVICE_Y - configSaque.MARGEN_SERVICIO);
 
-    const aimX =
-      boxCenterX + this.serveAimOffset * (server.team === 0 ? 1 : -1) + (this.rng() * 2 - 1) * riskSpread;
-    const aimY = sideSign * (COURT.SERVICE_Y - 1.25 - (this.ball.isSecondServe ? 0.65 : 0));
+    // Riesgo realista de falta con timing muy temprano/tardío o baja precisión
+    const riesgoFalta =
+      (SAQUE.RIESGO_FALTA[quality] * configSaque.RIESGO_FALTA_MULT) /
+      Math.max(0.6, preFactor);
+    if (riesgoFalta > 0 && this.rng() < riesgoFalta) {
+      if (this.rng() < 0.55) {
+        aimY =
+          sideSign *
+          (COURT.SERVICE_Y + SAQUE.FALTA_LARGA_MIN + this.rng() * SAQUE.FALTA_LARGA_RANGO);
+      } else {
+        const lado = Math.sign(boxCenterX) || 1;
+        aimX =
+          lado *
+          (COURT.SINGLES_HALF_X + SAQUE.FALTA_ANCHA_MIN + this.rng() * SAQUE.FALTA_ANCHA_RANGO);
+      }
+    }
 
-    const saqBonus = 0.86 + clamp(server.stats.saq, 0.3, 1.2) * 0.34;
-    const speedScale = saqBonus * qualityMult * secondServeSafety * (shotType === 'flat' ? 1.1 : 0.96);
+    const saqBonus =
+      SAQUE.BONUS_BASE + clamp(server.stats.saq, 0.3, 1.2) * SAQUE.BONUS_SAQ;
+    const perfilSaque = SHOT_PROFILES[shotType];
+    const speedScale =
+      saqBonus *
+      configSaque.VELOCIDAD *
+      qualitySpeed *
+      (shotType === 'flat'
+        ? FISICA_BOLA.ESCALA_VELOCIDAD_SAQUE_PLANO
+        : FISICA_BOLA.ESCALA_VELOCIDAD_SAQUE_EFECTO);
     const spinX =
       shotType === 'slice'
-        ? (isDeuce ? 2.2 : -2.2)
-        : shotType === 'topspin'
-          ? 0.9
-          : 0;
+        ? perfilSaque.spinX * (isDeuce ? 1 : -1)
+        : perfilSaque.spinX;
 
+    const startX = server.x + (server.team === 0 ? 0.25 : -0.25);
     const solved = solveBallisticShot({
-      startX: server.x + 0.25,
+      startX,
       startY: server.y,
-      startZ: 2.35,
+      startZ: alturaGolpeo,
       targetX: aimX,
       targetY: aimY,
       shotType,
       spinX,
+      spinY: perfilSaque.spinY,
       speedScale,
     });
 
-    this.ball.x = server.x + 0.25;
+    this.ball.x = startX;
     this.ball.y = server.y;
-    this.ball.z = 2.35;
+    this.ball.z = alturaGolpeo;
     this.ball.vx = solved.vx;
     this.ball.vy = solved.vy;
     this.ball.vz = solved.vz;
     this.ball.spinX = spinX;
-    this.ball.spinY = shotType === 'topspin' ? 0.95 : shotType === 'slice' ? -0.4 : 0.15;
-    this.ball.lastSpeedKmh = Math.min(238, Math.round(solved.speedKmh * 1.18));
+    this.ball.spinY = perfilSaque.spinY;
+    this.ball.lastSpeedKmh = Math.min(
+      FISICA_BOLA.VELOCIDAD_KMH_MAX,
+      Math.round(solved.speedKmh * FISICA_BOLA.ESCALA_VELOCIDAD_SAQUE),
+    );
 
     if (server.team === 0 && this.ball.lastSpeedKmh > this.stats.maxSpeedKmh) {
       this.stats.maxSpeedKmh = this.ball.lastSpeedKmh;
     }
 
+    const costeSaque = esSegundoSaque
+      ? ESTAMINA.COSTE_SAQUE_SEGUNDO
+      : ESTAMINA.COSTE_SAQUE_PRIMER;
+    const extraAgresivo =
+      !esSegundoSaque && shotType === 'flat' ? ESTAMINA.COSTE_SAQUE_AGRESIVO_EXTRA : 0;
+    server.stamina = Math.max(0, server.stamina - costeSaque - extraAgresivo);
+
     server.swingTimer = 0.32;
     server.swingType = shotType;
     server.swingQuality = quality;
     server.hitCooldown = 0.28;
-    server.con = Math.min(100, server.con + (quality === 'perfect' ? 12 : 4));
+    const esPerfecto = quality === 'perfecto';
+    server.con = Math.min(100, server.con + (esPerfecto ? 12 : 4));
 
     if (server.serveVolleyArmed) {
       server.vy = sideSign * 6.5;
@@ -610,7 +754,7 @@ export class TennisMatch {
       }
     }
 
-    if (quality === 'perfect') {
+    if (esPerfecto) {
       if (server.team === 0) this.stats.perfectHits += 1;
       this.hitstopTimer = 0.036;
       this.cameraShake = 0.28;
@@ -621,21 +765,22 @@ export class TennisMatch {
       type: 'hit',
       shot: shotType,
       quality,
-      power: qualityMult,
+      power: qualitySpeed,
       x: this.ball.x,
       y: this.ball.y,
       z: this.ball.z,
-      hitstopMs: quality === 'perfect' ? 36 : 0,
-      shake: quality === 'perfect' ? 0.28 : 0.08,
-      flash: quality === 'perfect',
+      hitstopMs: esPerfecto ? 36 : 0,
+      shake: esPerfecto ? 0.28 : 0.08,
+      flash: esPerfecto,
     });
   }
 
-  private stepRally(dt: number, input: GameInputState): void {
+  private stepRally(dt: number, input: GameInputState, inputRemoto?: GameInputState): void {
     // 1. Update actors (human or AI)
     for (const actor of this.actors) {
       if (actor.controller === 'human') {
-        this.updateHumanActor(actor, dt, input);
+        const control = actor.team === 0 ? input : inputRemoto;
+        if (control) this.updateHumanActor(actor, dt, control);
       } else {
         this.updateAIActor(actor, dt);
       }
@@ -713,7 +858,7 @@ export class TennisMatch {
             sub: `${b.distCm.toFixed(1)} cm fuera`,
             distCm: b.distCm,
             pos: { x: b.x, y: b.y },
-            challengeable: b.distCm <= 18 && this.score.serverTeam === 0,
+            challengeable: b.distCm <= 18,
             challengedBy: null,
           };
           this.handleServeFault(false);
@@ -796,22 +941,35 @@ export class TennisMatch {
   private updateHumanActor(actor: ActorState, dt: number, input: GameInputState): void {
     const mob = getMobilityFactor(actor);
     const baseSpeed = 6.7 * mob;
-    const sprintMult = input.sprint && actor.stamina > 8 ? 1.32 : 1.0;
+    const sprintMult =
+      input.sprint && actor.stamina > ESTAMINA.UMBRAL_SPRINT ? ESTAMINA.MULTIPLICADOR_SPRINT : 1.0;
 
     if (actor.diveTimer > 0) {
       actor.x += actor.diveDirX * 10.2 * dt;
       actor.y += actor.diveDirY * 10.2 * dt;
-    } else if (input.divePressed && actor.stamina > 12 && actor.diveTimer <= 0) {
+    } else if (
+      input.divePressed &&
+      actor.stamina > ESTAMINA.UMBRAL_SPRINT &&
+      actor.diveTimer <= 0
+    ) {
       const dx = input.moveX || Math.sign(this.ball.x - actor.x);
       const dy = input.moveY || Math.sign(this.ball.y - actor.y);
       const len = Math.hypot(dx, dy) || 1;
       actor.diveDirX = dx / len;
       actor.diveDirY = dy / len;
       actor.diveTimer = 0.34;
-      actor.stamina = Math.max(0, actor.stamina - 12);
+      actor.stamina = Math.max(0, actor.stamina - ESTAMINA.COSTE_BUCEO);
       actor.offBalance = 0.85;
       if (this.canHumanHit(actor, 2.55)) {
-        this.executeRallyShot(actor, 'slice', 0, -COURT.HALF_Y + 3.2, 'good', 0.2);
+        this.executeRallyShot(
+          actor,
+          'slice',
+          0,
+          -COURT.HALF_Y + 3.2,
+          'temprano',
+          0.2,
+          valorRepresentativoTiming('temprano'),
+        );
       }
     } else {
       const speed = baseSpeed * sprintMult * (actor.charging ? 0.68 : 1.0);
@@ -840,16 +998,21 @@ export class TennisMatch {
         });
       }
 
-      if (input.sprint && Math.hypot(actor.vx, actor.vy) > 2.2) {
-        actor.stamina = Math.max(0, actor.stamina - 10.5 * dt);
+      if (
+        input.sprint &&
+        Math.hypot(actor.vx, actor.vy) > ESTAMINA.VELOCIDAD_MIN_SPRINT
+      ) {
+        actor.stamina = Math.max(0, actor.stamina - ESTAMINA.DRENAJE_SPRINT * dt);
       }
       const moving = Math.hypot(actor.vx, actor.vy) / 9;
       actor.offBalance = clamp(moving * 0.65, 0, 1);
     }
 
-    // Clamp inside playable arena
+    // Clamp inside playable arena (cada equipo en su mitad de la pista)
     actor.x = clamp(actor.x, -COURT.DOUBLES_HALF_X - 3.2, COURT.DOUBLES_HALF_X + 3.2);
-    actor.y = clamp(actor.y, 0.95, COURT.HALF_Y + 4.8);
+    const minY = actor.team === 0 ? 0.95 : -(COURT.HALF_Y + 4.8);
+    const maxY = actor.team === 0 ? COURT.HALF_Y + 4.8 : -0.95;
+    actor.y = clamp(actor.y, minY, maxY);
 
     // Special shot instant trigger
     if (
@@ -859,89 +1022,122 @@ export class TennisMatch {
     ) {
       actor.con = Math.max(0, actor.con - COURT.SPECIAL_COST);
       const aimX = clamp(input.moveX * 3.85, -COURT.SINGLES_HALF_X + 0.35, COURT.SINGLES_HALF_X - 0.35);
-      this.executeRallyShot(actor, 'special', aimX, -COURT.HALF_Y + 2.2, 'perfect', 1.0);
+      const aimY = actor.team === 0 ? -COURT.HALF_Y + 2.2 : COURT.HALF_Y - 2.2;
+      this.executeRallyShot(actor, 'special', aimX, aimY, 'perfecto', 1.0, 0);
       return;
     }
 
-    // Early charge mechanic (Virtua Tennis + TopSpin Control vs Power)
-    const chargingNow = input.flatHeld || input.topspinHeld || input.lobHeld;
+    // Mecánica de carga mantenida (control vs potencia)
+    const chargingNow =
+      input.flatHeld || input.topspinHeld || input.sliceHeld || input.lobHeld;
     if (chargingNow && this.ball.lastTeam !== actor.team) {
       actor.charging = true;
       actor.charge = Math.min(1, actor.charge + dt * 1.45);
-      actor.isPowerShot = actor.charge >= 0.42;
+      actor.isPowerShot = actor.charge >= ESTAMINA.UMBRAL_CARGA_POTENTE;
       actor.chargeShotType = input.lobHeld
         ? input.downHeld
           ? 'drop'
           : 'lob'
-        : input.topspinHeld
-          ? input.downHeld
-            ? 'slice'
-            : 'topspin'
-          : 'flat';
+        : input.sliceHeld
+          ? 'slice'
+          : input.topspinHeld
+            ? input.downHeld
+              ? 'slice'
+              : 'topspin'
+            : 'flat';
 
-      // Show dynamic Timing Meter relative to ball proximity
+      // Cargar golpes potentes consume stamina
+      if (actor.isPowerShot) {
+        actor.stamina = Math.max(0, actor.stamina - ESTAMINA.DRENAJE_CARGA * dt);
+      }
+
       const dist = Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y);
-      const proximity = clamp(1 - (dist - 1.1) / 7.5, 0, 1);
-      const perfectHalf = actor.isPowerShot ? 0.07 : 0.11;
+      const valor = valorTimingGolpe(dist);
+      const ventana = ventanaTimingPorEstamina(
+        actor.stamina,
+        TIMING_GOLPE.RADIO_PERFECTO,
+        TIMING_GOLPE.RADIO_BUENO,
+      );
       this.timingHud.visible = true;
-      this.timingHud.cursor = proximity;
-      this.timingHud.perfectStart = 0.72 - perfectHalf;
-      this.timingHud.perfectEnd = 0.72 + perfectHalf;
-      this.timingHud.goodStart = 0.48;
-      this.timingHud.goodEnd = 0.94;
-      this.timingHud.label = actor.isPowerShot ? 'POWER SHOT' : 'CONTROL SHOT';
+      this.timingHud.cursor = clamp(0.5 + valor * 0.5, 0, 1);
+      this.timingHud.perfectStart = 0.5 - ventana.radioPerfecto * 0.5;
+      this.timingHud.perfectEnd = 0.5 + ventana.radioPerfecto * 0.5;
+      this.timingHud.goodStart = 0.5 - ventana.radioBueno * 0.5;
+      this.timingHud.goodEnd = 0.5 + ventana.radioBueno * 0.5;
+      this.timingHud.label = actor.isPowerShot ? 'GOLPE POTENTE' : 'GOLPE CONTROLADO';
     } else if (!chargingNow) {
       this.timingHud.visible = false;
     }
 
-    const released = input.flatReleased || input.topspinReleased || input.lobReleased;
+    const released =
+      input.flatReleased ||
+      input.topspinReleased ||
+      input.sliceReleased ||
+      input.lobReleased;
     const hitWindow = this.canHumanHit(actor, 2.25);
+    const autoContact =
+      chargingNow &&
+      actor.charge > 0.18 &&
+      (actor.team === 0 ? this.ball.y > 0 : this.ball.y < 0) &&
+      Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y) < 1.15;
 
-    if ((released || (chargingNow && actor.charge > 0.18 && this.ball.y > 0 && Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y) < 1.15)) && hitWindow) {
+    if ((released || autoContact) && hitWindow) {
       let shot: ShotType = actor.chargeShotType;
       if (input.flatReleased) {
-        shot = this.ball.z > 2.05 && actor.y < 7.2 ? 'smash' : 'flat';
+        shot = this.ball.z > 2.05 && Math.abs(actor.y) < 7.2 ? 'smash' : 'flat';
+      } else if (input.sliceReleased || (input.topspinReleased && input.downHeld)) {
+        shot = 'slice';
       } else if (input.topspinReleased) {
-        shot = input.downHeld ? 'slice' : 'topspin';
+        shot = 'topspin';
       } else if (input.lobReleased) {
         shot = input.downHeld ? 'drop' : 'lob';
       }
 
-      if (actor.y < 4.5 && this.ball.totalBounces === 0 && shot !== 'smash' && shot !== 'lob') {
+      if (
+        Math.abs(actor.y) < 4.5 &&
+        this.ball.totalBounces === 0 &&
+        shot !== 'smash' &&
+        shot !== 'lob'
+      ) {
         shot = 'volley';
       }
 
       const dist = Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y);
-      const proximity = clamp(1 - (dist - 0.8) / 3.0, 0, 1);
-      const quality: TimingQuality =
-        proximity >= 0.48 && proximity <= 0.86 && (!actor.isPowerShot || actor.charge > 0.55)
-          ? 'perfect'
-          : proximity >= 0.25
-            ? 'good'
-            : proximity < 0.25
-              ? 'early'
-              : 'late';
+      const valor = valorTimingGolpe(dist);
+      const evaluacion = evaluarTiming(
+        valor,
+        actor.stamina,
+        TIMING_GOLPE.RADIO_PERFECTO,
+        TIMING_GOLPE.RADIO_BUENO,
+      );
 
       const halfX = this.config.mode === 'doubles' ? COURT.DOUBLES_HALF_X : COURT.SINGLES_HALF_X;
-      const aimX = clamp(
-        input.moveX * (halfX - 0.35) + (quality === 'perfect' ? input.moveX * 0.3 : 0),
-        -halfX + 0.12,
-        halfX - 0.12,
-      );
-      const depth =
+      const aimX = clamp(input.moveX * (halfX - 0.35), -halfX + 0.12, halfX - 0.12);
+      const profundidad =
         shot === 'drop'
-          ? -2.8
+          ? 2.8
           : shot === 'lob'
-            ? -(COURT.HALF_Y - 1.2)
-            : -(COURT.HALF_Y - 1.9 + (input.downHeld ? 1.8 : 0) - actor.charge * 1.1);
+            ? COURT.HALF_Y - 1.2
+            : COURT.HALF_Y - 1.9 + (input.downHeld ? 1.8 : 0) - actor.charge * 1.1;
+      const aimY = actor.team === 0 ? -profundidad : profundidad;
 
-      this.executeRallyShot(actor, shot, aimX, depth, quality, actor.charge);
+      this.executeRallyShot(
+        actor,
+        shot,
+        aimX,
+        aimY,
+        evaluacion.calidad,
+        actor.charge,
+        evaluacion.valorNormalizado,
+      );
       actor.charging = false;
       actor.charge = 0;
+      actor.isPowerShot = false;
       this.timingHud.visible = false;
     } else if (released) {
       actor.charging = false;
       actor.charge = 0;
+      actor.isPowerShot = false;
       this.timingHud.visible = false;
     }
   }
@@ -949,7 +1145,9 @@ export class TennisMatch {
   private canHumanHit(actor: ActorState, reach: number): boolean {
     if (actor.hitCooldown > 0 || !this.ball.inPlay) return false;
     if (this.ball.lastTeam === actor.team) return false;
-    if (this.ball.y < 0.15) return false;
+    // La bola debe estar en la mitad de la pista del jugador (team 0: y > 0; team 1: y < 0)
+    const lado = actor.team === 0 ? 1 : -1;
+    if (this.ball.y * lado < 0.15) return false;
     if (this.ball.z > 3.25) return false;
     return Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y) <= reach;
   }
@@ -982,7 +1180,7 @@ export class TennisMatch {
       actor.x += actor.vx * dt;
       actor.y += actor.vy * dt;
       if (decision.sprint) {
-        actor.stamina = Math.max(0, actor.stamina - 7.5 * dt);
+        actor.stamina = Math.max(0, actor.stamina - ESTAMINA.DRENAJE_SPRINT_IA * dt);
       }
       actor.offBalance = clamp(Math.hypot(actor.vx, actor.vy) / 10, 0, 0.85);
     } else {
@@ -995,13 +1193,7 @@ export class TennisMatch {
       if (decision.shotType === 'special' && actor.con >= COURT.SPECIAL_COST) {
         actor.con = Math.max(0, actor.con - COURT.SPECIAL_COST);
       }
-      const qRoll = this.rng();
-      const quality: TimingQuality =
-        actor.difficulty === 'leyenda' && qRoll < 0.36
-          ? 'perfect'
-          : qRoll < 0.84
-            ? 'good'
-            : 'early';
+      const quality = this.elegirCalidadTimingIA(actor);
       this.executeRallyShot(
         actor,
         decision.shotType,
@@ -1009,8 +1201,38 @@ export class TennisMatch {
         decision.aimY,
         quality,
         actor.difficulty === 'leyenda' ? 0.72 : 0.45,
+        valorRepresentativoTiming(quality),
       );
     }
+  }
+
+  /** Distribución de timing de la IA según dificultad. */
+  private elegirCalidadTimingIA(actor: ActorState): TimingQuality {
+    const r = this.rng();
+    if (actor.difficulty === 'leyenda') {
+      if (r < 0.42) return 'perfecto';
+      if (r < 0.82) return 'temprano';
+      if (r < 0.94) return 'tarde';
+      return r < 0.97 ? 'muy_temprano' : 'muy_tarde';
+    }
+    if (actor.difficulty === 'pro') {
+      if (r < 0.24) return 'perfecto';
+      if (r < 0.66) return 'temprano';
+      if (r < 0.88) return 'tarde';
+      return r < 0.95 ? 'muy_temprano' : 'muy_tarde';
+    }
+    if (r < 0.1) return 'perfecto';
+    if (r < 0.5) return 'temprano';
+    if (r < 0.78) return 'tarde';
+    return r < 0.9 ? 'muy_temprano' : 'muy_tarde';
+  }
+
+  private registrarTiming(calidad: TimingQuality, valorNormalizado?: number): void {
+    this.ultimoTiming = {
+      calidad,
+      valorNormalizado: valorNormalizado ?? valorRepresentativoTiming(calidad),
+      timestamp: this.elapsedSec,
+    };
   }
 
   private executeRallyShot(
@@ -1020,23 +1242,51 @@ export class TennisMatch {
     aimY: number,
     quality: TimingQuality,
     charge: number,
+    valorNormalizado?: number,
   ): void {
+    this.registrarTiming(quality, valorNormalizado);
     const preFactor = getPrecisionFactor(actor);
-    const qualityMult =
-      quality === 'perfect' ? 1.14 : quality === 'good' ? 1.0 : 0.86;
+    const qualityMult = TIMING_GOLPE.VELOCIDAD[quality];
     const potBonus = 0.84 + clamp(actor.stats.pot, 0.3, 1.2) * 0.32;
-    const chargeBoost = 1 + charge * 0.16;
+    const chargeBoost = 1 + charge * FISICA_BOLA.IMPULSO_VELOCIDAD_CARGA;
 
-    // Dispersion from posture, fatigue & timing
+    // Un timing temprano/tardío acorta la profundidad y reduce el ángulo
+    const aimXAjustado = aimX * TIMING_GOLPE.ANGULO[quality];
+    const aimYAjustado = aimY * TIMING_GOLPE.PROFUNDIDAD[quality];
+
+    // Dispersión por postura, fatiga, timing y potencia
     const spread =
-      ((quality === 'early' || quality === 'late' ? 0.95 : quality === 'perfect' ? 0.12 : 0.38) +
-        (actor.isPowerShot ? 0.25 : 0)) /
+      (TIMING_GOLPE.DISPERSION[quality] +
+        (actor.isPowerShot ? TIMING_GOLPE.DISPERSION_POTENCIA_EXTRA : 0)) /
       Math.max(0.5, preFactor);
-    const finalX = aimX + (this.rng() * 2 - 1) * spread * 0.55;
-    const finalY = aimY + (this.rng() * 2 - 1) * spread * 0.42;
+    let finalX = aimXAjustado + (this.rng() * 2 - 1) * spread * 0.55;
+    let finalY = aimYAjustado + (this.rng() * 2 - 1) * spread * 0.42;
 
-    const baseSpinX = SHOT_PROFILES[shotType].spinX;
-    const spinX = baseSpinX * (this.ball.x >= 0 ? -1 : 1) * (1 + charge * 0.25);
+    // Riesgo realista de error no forzado con timings muy temprano/muy tardío
+    const riesgoBase = TIMING_GOLPE.RIESGO_ERROR_NO_FORZADO[quality];
+    const riesgo = riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor) : 0;
+    if (riesgo > 0 && this.rng() < riesgo) {
+      const ladoFondo = actor.team === 0 ? -1 : 1;
+      if (this.rng() < 0.55) {
+        finalY =
+          ladoFondo *
+          (COURT.HALF_Y +
+            TIMING_GOLPE.ERROR_LARGO_MIN +
+            this.rng() * TIMING_GOLPE.ERROR_LARGO_RANGO);
+      } else {
+        const halfX =
+          this.config.mode === 'doubles' ? COURT.DOUBLES_HALF_X : COURT.SINGLES_HALF_X;
+        const direccion = this.rng() < 0.5 ? -1 : 1;
+        finalX =
+          direccion *
+          (halfX + TIMING_GOLPE.ERROR_ANCHO_MIN + this.rng() * TIMING_GOLPE.ERROR_ANCHO_RANGO);
+      }
+    }
+
+    const factorSpin = 1 + charge * FISICA_BOLA.INCREMENTO_SPIN_CARGA;
+    const perfil = SHOT_PROFILES[shotType];
+    const spinX = perfil.spinX * (this.ball.x >= 0 ? -1 : 1) * factorSpin;
+    const spinY = perfil.spinY * factorSpin;
 
     const solved = solveBallisticShot({
       startX: this.ball.x,
@@ -1046,6 +1296,7 @@ export class TennisMatch {
       targetY: finalY,
       shotType,
       spinX,
+      spinY,
       speedScale: potBonus * qualityMult * chargeBoost,
     });
 
@@ -1053,7 +1304,7 @@ export class TennisMatch {
     this.ball.vy = solved.vy;
     this.ball.vz = solved.vz;
     this.ball.spinX = spinX;
-    this.ball.spinY = SHOT_PROFILES[shotType].spinY * (1 + charge * 0.25);
+    this.ball.spinY = spinY;
     this.ball.shotType = shotType;
     this.ball.lastTeam = actor.team;
     this.ball.lastActorId = actor.id;
@@ -1069,15 +1320,24 @@ export class TennisMatch {
     actor.swingType = shotType;
     actor.swingQuality = quality;
     actor.hitCooldown = 0.34;
-    actor.stamina = Math.max(0, actor.stamina - SHOT_PROFILES[shotType].staminaCost * (1 + charge * 0.35));
-    actor.con = Math.min(100, actor.con + (quality === 'perfect' ? 12 : shotType === 'special' ? 0 : 6));
+
+    // Coste de stamina: golpe base + carga + llegada forzada
+    const distanciaGolpeo = Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y);
+    const costeAlcance =
+      distanciaGolpeo >= ESTAMINA.UMBRAL_ALCANCE_FORZADO ? ESTAMINA.COSTE_ALCANCE_FORZADO : 0;
+    const costeGolpe =
+      perfil.staminaCost * (1 + charge * ESTAMINA.COSTE_EXTRA_CARGA_GOLPE) + costeAlcance;
+    actor.stamina = Math.max(0, actor.stamina - costeGolpe);
+
+    const esPerfecto = quality === 'perfecto';
+    actor.con = Math.min(100, actor.con + (esPerfecto ? 12 : shotType === 'special' ? 0 : 6));
 
     this.rallyHits += 1;
     if (this.rallyHits > this.stats.longestRally) {
       this.stats.longestRally = this.rallyHits;
     }
     if (actor.team === 0) {
-      if (quality === 'perfect') this.stats.perfectHits += 1;
+      if (esPerfecto) this.stats.perfectHits += 1;
       if (shotType === 'smash') this.stats.smashes += 1;
       if (shotType === 'drop') this.stats.drops += 1;
       if (shotType === 'volley') this.stats.volleys += 1;
@@ -1086,7 +1346,7 @@ export class TennisMatch {
       }
     }
 
-    const isCinematic = quality === 'perfect' || shotType === 'smash' || shotType === 'special';
+    const isCinematic = esPerfecto || shotType === 'smash' || shotType === 'special';
     if (isCinematic) {
       this.hitstopTimer = shotType === 'special' ? 0.05 : 0.038;
       this.cameraShake = shotType === 'special' ? 0.52 : 0.34;
@@ -1345,7 +1605,7 @@ export class TennisMatch {
         label: this.hawkeye.inBounds ? 'IN · DENTRO' : 'OUT · FUERA',
         sub: this.hawkeye.savedChallenge
           ? 'Decisión corregida · Conservas challenge'
-          : `Decisión confirmada · Quedan ${this.score.challengesLeft[0]}`,
+          : `Decisión confirmada · Quedan ${this.score.challengesLeft[this.hawkeye.team]}`,
       });
     }
     this.phase = 'point_over';

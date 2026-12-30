@@ -21,19 +21,20 @@ export class PlayerRig3D {
   constructor(actor: ActorState) {
     this.actorId = actor.id;
 
-    this.shirtMat = new THREE.MeshStandardMaterial({ color: actor.shirt, roughness: 0.62 });
-    this.shortsMat = new THREE.MeshStandardMaterial({ color: actor.shorts, roughness: 0.72 });
-    this.hairMat = new THREE.MeshStandardMaterial({ color: actor.pelo, roughness: 0.85 });
-    this.skinMat = new THREE.MeshStandardMaterial({ color: actor.piel, roughness: 0.68 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const flat = { flatShading: true, roughness: 1, metalness: 0 };
+    this.shirtMat = new THREE.MeshStandardMaterial({ color: actor.shirt, ...flat });
+    this.shortsMat = new THREE.MeshStandardMaterial({ color: actor.shorts, ...flat });
+    this.hairMat = new THREE.MeshStandardMaterial({ color: actor.pelo, ...flat });
+    this.skinMat = new THREE.MeshStandardMaterial({ color: actor.piel, ...flat });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, ...flat });
 
-    // Contact shadow
+    // Contact shadow (square voxel footprint)
     this.shadowBlob = new THREE.Mesh(
-      new THREE.CircleGeometry(0.46, 16),
+      new THREE.PlaneGeometry(0.95, 0.95),
       new THREE.MeshBasicMaterial({
         color: 0x000000,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.4,
         depthWrite: false,
       }),
     );
@@ -41,9 +42,11 @@ export class PlayerRig3D {
     this.shadowBlob.position.y = 0.02;
     this.group.add(this.shadowBlob);
 
-    // Charge aura ring (Virtua Tennis "Charge Early")
+    // Charge aura ring (Virtua Tennis "Charge Early") — square outline
+    const ringGeo = new THREE.RingGeometry(0.48, 0.62, 4);
+    ringGeo.rotateZ(Math.PI / 4);
     this.chargeRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.48, 0.62, 28),
+      ringGeo,
       new THREE.MeshBasicMaterial({
         color: 0xd6fe00,
         transparent: true,
@@ -56,86 +59,93 @@ export class PlayerRig3D {
     this.chargeRing.position.y = 0.04;
     this.group.add(this.chargeRing);
 
-    // Legs
-    const legGeo = new THREE.CapsuleGeometry(0.09, 0.46, 4, 8);
+    // Legs (blocky)
+    const legGeo = new THREE.BoxGeometry(0.17, 0.56, 0.17);
     const lLeg = new THREE.Mesh(legGeo, this.skinMat);
-    lLeg.position.y = -0.34;
+    lLeg.position.y = -0.35;
     lLeg.castShadow = true;
-    const lShoe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.28), shoeMat);
+    const lShoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.1, 0.3), shoeMat);
     lShoe.position.set(0, -0.68, 0.06);
     this.leftLegPivot.add(lLeg, lShoe);
     this.leftLegPivot.position.set(-0.15, 0.76, 0);
 
     const rLeg = new THREE.Mesh(legGeo, this.skinMat);
-    rLeg.position.y = -0.34;
+    rLeg.position.y = -0.35;
     rLeg.castShadow = true;
-    const rShoe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.28), shoeMat);
+    const rShoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.1, 0.3), shoeMat);
     rShoe.position.set(0, -0.68, 0.06);
     this.rightLegPivot.add(rLeg, rShoe);
     this.rightLegPivot.position.set(0.15, 0.76, 0);
     this.group.add(this.leftLegPivot, this.rightLegPivot);
 
     // Shorts
-    const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.28, 0.28), this.shortsMat);
+    const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.28, 0.3), this.shortsMat);
     shorts.position.y = 0.82;
     shorts.castShadow = true;
     this.group.add(shorts);
 
-    // Torso
-    this.torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.34, 6, 10), this.shirtMat);
+    // Torso (voxel block)
+    this.torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.26), this.shirtMat);
     this.torso.position.y = 1.24;
     this.torso.castShadow = true;
     this.group.add(this.torso);
 
-    // Head + hair + headband
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 12), this.skinMat);
+    // Head + hair cap + headband (all cubes)
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), this.skinMat);
     head.castShadow = true;
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.185, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      this.hairMat,
-    );
-    hair.position.y = 0.02;
+    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.36), this.hairMat);
+    hair.position.y = 0.15;
+    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.08), this.hairMat);
+    hairBack.position.set(0, 0.06, -0.16);
     const band = new THREE.Mesh(
-      new THREE.TorusGeometry(0.172, 0.022, 6, 18),
+      new THREE.BoxGeometry(0.375, 0.055, 0.375),
       new THREE.MeshBasicMaterial({ color: actor.team === 0 ? 0xd6fe00 : 0xff4d4d }),
     );
-    band.rotation.x = Math.PI / 2;
     band.position.y = 0.07;
-    this.headGroup.add(head, hair, band);
+    this.headGroup.add(hairBack, head, hair, band);
     this.headGroup.position.y = 1.72;
     this.group.add(this.headGroup);
 
-    // Left arm
-    const armGeo = new THREE.CapsuleGeometry(0.065, 0.42, 4, 8);
+    // Left arm (blocky)
+    const armGeo = new THREE.BoxGeometry(0.13, 0.5, 0.13);
     const lArm = new THREE.Mesh(armGeo, this.skinMat);
-    lArm.position.y = -0.22;
+    lArm.position.y = -0.25;
     lArm.castShadow = true;
     this.leftArmPivot.add(lArm);
     this.leftArmPivot.position.set(-0.29, 1.46, 0);
     this.group.add(this.leftArmPivot);
 
-    // Right arm + Racket
+    // Right arm + square voxel racket
     const rArm = new THREE.Mesh(armGeo, this.skinMat);
-    rArm.position.y = -0.22;
+    rArm.position.y = -0.25;
     rArm.castShadow = true;
     const racket = new THREE.Group();
     const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.022, 0.026, 0.46, 6),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }),
+      new THREE.BoxGeometry(0.055, 0.42, 0.055),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, ...flat }),
     );
-    handle.position.y = 0.22;
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.165, 0.018, 6, 18),
-      new THREE.MeshStandardMaterial({
-        color: actor.team === 0 ? 0xd6fe00 : 0x38bdf8,
-        roughness: 0.25,
-        metalness: 0.65,
-      }),
+    handle.position.y = 0.2;
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: actor.team === 0 ? 0xd6fe00 : 0x38bdf8,
+      ...flat,
+    });
+    const frameW = 0.34;
+    const frameH = 0.4;
+    const bar = 0.05;
+    const frameY = 0.58;
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(frameW, bar, 0.055), frameMat);
+    topBar.position.set(0, frameY + frameH / 2 - bar / 2, 0);
+    const bottomBar = new THREE.Mesh(new THREE.BoxGeometry(frameW, bar, 0.055), frameMat);
+    bottomBar.position.set(0, frameY - frameH / 2 + bar / 2, 0);
+    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(bar, frameH - bar * 2, 0.055), frameMat);
+    leftBar.position.set(-frameW / 2 + bar / 2, frameY, 0);
+    const rightBar = new THREE.Mesh(
+      new THREE.BoxGeometry(bar, frameH - bar * 2, 0.055),
+      frameMat,
     );
-    rim.scale.set(0.84, 1.15, 1);
-    rim.position.y = 0.56;
+    rightBar.position.set(frameW / 2 - bar / 2, frameY, 0);
     const strings = new THREE.Mesh(
-      new THREE.CircleGeometry(0.155, 14),
+      new THREE.PlaneGeometry(frameW - bar * 2, frameH - bar * 2),
       new THREE.MeshBasicMaterial({
         color: 0xf8fafc,
         transparent: true,
@@ -143,9 +153,8 @@ export class PlayerRig3D {
         side: THREE.DoubleSide,
       }),
     );
-    strings.scale.set(0.84, 1.15, 1);
-    strings.position.y = 0.56;
-    racket.add(handle, rim, strings);
+    strings.position.y = frameY;
+    racket.add(handle, strings, topBar, bottomBar, leftBar, rightBar);
     racket.position.set(0, -0.45, 0.05);
     racket.rotation.x = Math.PI * 0.42;
     this.rightArmPivot.add(rArm, racket);

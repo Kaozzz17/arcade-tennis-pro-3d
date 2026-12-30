@@ -1,4 +1,4 @@
-import { COURT, SURFACES } from '../core/constants';
+import { COURT, ESTAMINA, SURFACES } from '../core/constants';
 import type { TennisMatch } from '../engine/partido';
 import { formatTennisPoints } from '../engine/partido';
 import type { CameraMode } from '../types/game';
@@ -224,15 +224,17 @@ export class MatchHUD {
       </div>
     `;
 
+    const human = match.getHumanActor() ?? match.actors[0];
+    const humanTeam = human?.team ?? 0;
     this.speedVal.textContent = match.ball.lastSpeedKmh > 0 ? String(match.ball.lastSpeedKmh) : '--';
     this.rallyVal.textContent = String(match.rallyHits);
-    this.chalVal.textContent = String(match.score.challengesLeft[0]);
+    this.chalVal.textContent = String(match.score.challengesLeft[humanTeam]);
 
     const canChallenge =
       match.phase === 'point_over' &&
       Boolean(match.lastCall?.challengeable) &&
       match.lastCall?.challengedBy === null &&
-      match.score.challengesLeft[0] > 0;
+      match.score.challengesLeft[humanTeam] > 0;
     this.chalBtn.disabled = !canChallenge;
 
     const camLabel: Record<CameraMode, string> = {
@@ -243,12 +245,11 @@ export class MatchHUD {
     this.camBtn.textContent = `V · ${camLabel[opts.camera]}`;
     this.muteBtn.textContent = opts.muted ? 'M · Silencio' : 'M · Audio';
 
-    const human = match.getHumanActor() ?? match.actors[0];
     if (human) {
       const stam = Math.round(human.stamina);
       const con = Math.round(human.con);
       this.stamFill.style.width = `${stam}%`;
-      this.stamFill.classList.toggle('low', stam < 55);
+      this.stamFill.classList.toggle('low', stam < ESTAMINA.UMBRAL_BAJO);
       this.stamTxt.textContent = `${stam}%`;
 
       this.conFill.style.width = `${con}%`;

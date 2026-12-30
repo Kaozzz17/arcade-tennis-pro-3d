@@ -1,11 +1,21 @@
 import type { GameInputState } from '../types/game';
 
+/**
+ * Entrada de teclado, ratón y mando.
+ * Mapeo de mando inspirado en Tiebreak:
+ * - Stick izquierdo / D-Pad: movimiento y dirección del saque
+ * - A: plano | B: liftado/kick | X: cortado/slice | Y: globo (abajo + Y: dejada)
+ * - RT/LT: sprint | LB: especial | RB: estirada
+ * - Back: orden táctica / saque y volea | L3: cámara | R3: Ojo de Halcón | Start: pausa
+ */
 export class InputManager {
   private readonly keys = new Set<string>();
   private readonly pressedKeys = new Set<string>();
   private readonly releasedKeys = new Set<string>();
   private mouseLeftHeld = false;
   private mouseRightHeld = false;
+  private mouseLeftPressed = false;
+  private mouseRightPressed = false;
   private mouseLeftReleased = false;
   private mouseRightReleased = false;
   private prevGamepadButtons: boolean[] = [];
@@ -44,8 +54,10 @@ export class InputManager {
   private readonly onMouseDown = (e: MouseEvent): void => {
     if (!this.enabled) return;
     if (e.button === 0) {
+      if (!this.mouseLeftHeld) this.mouseLeftPressed = true;
       this.mouseLeftHeld = true;
     } else if (e.button === 2) {
+      if (!this.mouseRightHeld) this.mouseRightPressed = true;
       this.mouseRightHeld = true;
     }
   };
@@ -68,6 +80,9 @@ export class InputManager {
     this.keys.clear();
     this.mouseLeftHeld = false;
     this.mouseRightHeld = false;
+    this.mouseLeftPressed = false;
+    this.mouseRightPressed = false;
+    this.prevGamepadButtons = [];
   };
 
   attach(surfaceEl: HTMLElement): void {
@@ -95,6 +110,9 @@ export class InputManager {
 
   setGamepadEnabled(enabled: boolean): void {
     this.gamepadEnabled = enabled;
+    if (!enabled) {
+      this.prevGamepadButtons = [];
+    }
   }
 
   setMatchControlsEnabled(enabled: boolean): void {
@@ -113,9 +131,15 @@ export class InputManager {
     let sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     let flatHeld = this.keys.has('KeyJ') || this.mouseLeftHeld;
     let topspinHeld = this.keys.has('KeyK') || this.mouseRightHeld;
+    let sliceHeld = false;
     let lobHeld = this.keys.has('KeyL');
+    let flatPressed = this.pressedKeys.has('KeyJ') || this.mouseLeftPressed;
+    let topspinPressed = this.pressedKeys.has('KeyK') || this.mouseRightPressed;
+    let slicePressed = false;
+    let lobPressed = this.pressedKeys.has('KeyL');
     let flatReleased = this.releasedKeys.has('KeyJ') || this.mouseLeftReleased;
     let topspinReleased = this.releasedKeys.has('KeyK') || this.mouseRightReleased;
+    let sliceReleased = false;
     let lobReleased = this.releasedKeys.has('KeyL');
     let specialPressed = this.pressedKeys.has('Space');
     let divePressed = this.pressedKeys.has('KeyE');
@@ -123,7 +147,7 @@ export class InputManager {
     let cameraPressed = this.pressedKeys.has('KeyV');
     let challengePressed = this.pressedKeys.has('KeyC');
     const mutePressed = this.pressedKeys.has('KeyM');
-    const pausePressed = this.pressedKeys.has('Escape');
+    let pausePressed = this.pressedKeys.has('Escape');
     let anyConfirmPressed =
       this.pressedKeys.has('Enter') ||
       this.pressedKeys.has('Space') ||
@@ -147,8 +171,10 @@ export class InputManager {
         if (Math.abs(ay) > deadzone) moveY += ay;
 
         const btn = (idx: number): boolean => Boolean(pad.buttons[idx]?.pressed);
-        const justPressed = (idx: number): boolean => btn(idx) && !this.prevGamepadButtons[idx];
-        const justReleased = (idx: number): boolean => !btn(idx) && Boolean(this.prevGamepadButtons[idx]);
+        const justPressed = (idx: number): boolean =>
+          btn(idx) && !this.prevGamepadButtons[idx];
+        const justReleased = (idx: number): boolean =>
+          !btn(idx) && Boolean(this.prevGamepadButtons[idx]);
 
         if (btn(14)) moveX -= 1;
         if (btn(15)) moveX += 1;
@@ -156,22 +182,37 @@ export class InputManager {
         if (btn(13)) moveY += 1;
 
         if (btn(6) || btn(7)) sprint = true;
-        if (btn(0) || btn(2)) flatHeld = true;
+
+        // Golpeo: mantener para cargar, soltar para ejecutar
+        if (btn(0)) flatHeld = true;
         if (btn(1)) topspinHeld = true;
+        if (btn(2)) sliceHeld = true;
         if (btn(3)) lobHeld = true;
 
-        if (justReleased(0) || justReleased(2)) flatReleased = true;
+        if (justPressed(0)) flatPressed = true;
+        if (justPressed(1)) topspinPressed = true;
+        if (justPressed(2)) slicePressed = true;
+        if (justPressed(3)) lobPressed = true;
+
+        if (justReleased(0)) flatReleased = true;
         if (justReleased(1)) topspinReleased = true;
+        if (justReleased(2)) sliceReleased = true;
         if (justReleased(3)) lobReleased = true;
 
         if (justPressed(4)) specialPressed = true;
         if (justPressed(5)) divePressed = true;
-        if (justPressed(8) || justPressed(11)) orderPressed = true;
+        if (justPressed(8)) orderPressed = true;
         if (justPressed(10)) cameraPressed = true;
-        if (justPressed(15)) challengePressed = true;
-        if (justPressed(0) || justPressed(9)) anyConfirmPressed = true;
+        if (justPressed(11)) challengePressed = true;
+        if (justPressed(9)) {
+          pausePressed = true;
+          anyConfirmPressed = true;
+        }
+        if (justPressed(0)) anyConfirmPressed = true;
 
         this.prevGamepadButtons = pad.buttons.map((b) => b.pressed);
+      } else {
+        this.prevGamepadButtons = [];
       }
     }
 
@@ -185,6 +226,8 @@ export class InputManager {
 
     this.pressedKeys.clear();
     this.releasedKeys.clear();
+    this.mouseLeftPressed = false;
+    this.mouseRightPressed = false;
     this.mouseLeftReleased = false;
     this.mouseRightReleased = false;
 
@@ -195,7 +238,12 @@ export class InputManager {
       downHeld,
       flatHeld,
       topspinHeld,
+      sliceHeld,
       lobHeld,
+      flatPressed,
+      topspinPressed,
+      slicePressed,
+      lobPressed,
       specialPressed,
       divePressed,
       orderPressed,
@@ -205,6 +253,7 @@ export class InputManager {
       pausePressed,
       flatReleased,
       topspinReleased,
+      sliceReleased,
       lobReleased,
       anyConfirmPressed,
       gamepadConnected,

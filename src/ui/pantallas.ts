@@ -30,6 +30,7 @@ import type {
   CoachId,
   DifficultyId,
   DrillId,
+  EstadoRedP2P,
   GameSettings,
   GraphicsQuality,
   MatchFormatId,
@@ -41,6 +42,7 @@ import type {
   StatKey,
   SurfaceId,
 } from '../types/game';
+import { etiquetaEstadoRed } from '../core/red';
 import { DRILL_CATALOG, loadDrillRecords } from './drills';
 
 export interface QuickDraft {
@@ -49,6 +51,18 @@ export interface QuickDraft {
   difficulty: DifficultyId;
   formatId: MatchFormatId;
   mode: MatchMode;
+}
+
+export interface MultiplayerUIState {
+  nombreLocal: string;
+  superficie: SurfaceId;
+  formatoId: MatchFormatId;
+  codigoInvitacion: string;
+  codigoRespuesta: string;
+  listoLocal: boolean;
+  listoRival: boolean;
+  rivalNombre: string;
+  mensajeDesconexion: string;
 }
 
 export interface UIState {
@@ -63,6 +77,8 @@ export interface UIState {
   lastSummary: MatchSummary | null;
   inActiveMatch: boolean;
   gamepadName: string;
+  red: EstadoRedP2P;
+  multijugador: MultiplayerUIState;
 }
 
 export interface ScreenActions {
@@ -98,6 +114,28 @@ export interface ScreenActions {
   restartMatch: () => void;
   quitMatchToMenu: () => void;
   afterResultAction: () => void;
+  setMpDraft: (patch: Partial<MultiplayerUIState>) => void;
+  setMpConfig: (patch: Partial<Pick<MultiplayerUIState, 'superficie' | 'formatoId'>>) => void;
+  entrarComoHost: () => void;
+  entrarComoInvitado: () => void;
+  crearSalaHost: () => void;
+  conectarRespuestaHost: () => void;
+  generarRespuestaInvitado: () => void;
+  copiarCodigoMp: (campo: 'invitacion' | 'respuesta') => void;
+  alternarListoMp: () => void;
+  iniciarPartidoMp: () => void;
+  desconectarMp: () => void;
+  volverAlMenuDesdeMp: () => void;
+  irAlHubMp: () => void;
+}
+
+function escaparHtml(valor: string): string {
+  return valor
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function renderRadarSvg(stats: Record<StatKey, number>, color = '#d6fe00'): string {
@@ -234,6 +272,16 @@ export class ScreenManager {
       this.renderPausa(state, actions);
     } else if (s === 'resultado') {
       this.renderResultado(state, actions);
+    } else if (s === 'multijugador') {
+      this.renderMultijugadorHub(state, actions);
+    } else if (s === 'multijugador_host') {
+      this.renderMultijugadorHost(state, actions);
+    } else if (s === 'multijugador_unir') {
+      this.renderMultijugadorUnir(state, actions);
+    } else if (s === 'multijugador_lobby') {
+      this.renderMultijugadorLobby(state, actions);
+    } else if (s === 'multijugador_desconectado') {
+      this.renderMultijugadorDesconectado(state, actions);
     }
   }
 
@@ -253,6 +301,7 @@ export class ScreenManager {
               ${hasCareer ? `Continuar Carrera (#${p?.rank ?? 100})` : 'Nueva Carrera Top 100'}
             </button>
             <button type="button" class="btn btn-lg" data-nav="rapido">Partido Rápido</button>
+            <button type="button" class="btn btn-cyan" data-nav="multijugador">Multijugador</button>
             <button type="button" class="btn" data-nav="entrenar">Minijuegos World Tour</button>
             <button type="button" class="btn" data-nav="como_jugar">Cómo Jugar</button>
           </div>
@@ -1406,6 +1455,359 @@ export class ScreenManager {
     `;
     this.root.querySelector('[data-action="restart"]')?.addEventListener('click', actions.restartMatch);
     this.root.querySelector('[data-action="afterResult"]')?.addEventListener('click', actions.afterResultAction);
+  }
+
+  private renderMultijugadorHub(_state: UIState, actions: ScreenActions): void {
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel medium">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">WebRTC nativo · sin backend</div>
+              <h2 class="screen-title">Multijugador P2P</h2>
+            </div>
+            <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
+          </div>
+          <div class="screen-body">
+            <div class="inline-note">
+              <strong>Conexión directa entre navegadores (P2P):</strong> un jugador crea la sala como <strong>Host</strong> y comparte un código de invitación; el otro se une como <strong>Invitado</strong> pegando ese código y devolviendo su código de respuesta. El Host ejecuta el partido de forma autoritativa y sincroniza el estado a 25 Hz.
+            </div>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title"><span>Crear sala</span><span class="chip lime">HOST</span></div>
+                <div class="card-sub">Elige superficie y formato. Genera el código de invitación y espera la respuesta del rival.</div>
+                <button type="button" class="btn btn-primary" data-action="mpHost">Crear sala (Host)</button>
+              </div>
+              <div class="card">
+                <div class="card-title"><span>Unirse a sala</span><span class="chip cyan">INVITADO</span></div>
+                <div class="card-sub">Pega el código de invitación del Host, genera tu respuesta y envíasela.</div>
+                <button type="button" class="btn btn-cyan" data-action="mpGuest">Unirse (Invitado)</button>
+              </div>
+            </div>
+            <div class="inline-note">
+              La conexión usa <strong>STUN público</strong> para descubrir rutas directas. No requiere backend ni claves API y funciona en GitHub Pages. Algunas redes corporativas o NAT simétricos muy restrictivos pueden bloquear la conexión directa (haría falta un servidor TURN).
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    this.bindNav(actions);
+    this.root.querySelector('[data-action="mpHost"]')?.addEventListener('click', actions.entrarComoHost);
+    this.root.querySelector('[data-action="mpGuest"]')?.addEventListener('click', actions.entrarComoInvitado);
+  }
+
+  private renderMultijugadorHost(state: UIState, actions: ScreenActions): void {
+    const d = state.multijugador;
+    const red = state.red;
+    const generando = red.estado === 'generando_codigo';
+    const esperando = red.estado === 'esperando_respuesta';
+    const conectando = red.estado === 'conectando';
+    const conectado = red.estado === 'conectado';
+    const enCurso = generando || esperando || conectando || conectado;
+    const nombre = escaparHtml(d.nombreLocal);
+    const codigoInvitacion = red.codigoInvitacion;
+    const codigoRespuesta = d.codigoRespuesta;
+    const errorHtml = red.error ? `<div class="mp-status danger">${escaparHtml(red.error)}</div>` : '';
+
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Crear sala · Host autoritativo</div>
+              <h2 class="screen-title">Multijugador P2P</h2>
+            </div>
+            <span class="chip lime">HOST</span>
+          </div>
+          <div class="screen-body">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">Configuración de la sala</div>
+                <div class="field">
+                  <label>Tu nombre (Host)</label>
+                  <input class="input" maxlength="20" data-ref="mpNombre" value="${nombre}" ${enCurso ? 'disabled' : ''} />
+                </div>
+                <div class="field">
+                  <label>Superficie</label>
+                  <div class="segmented">
+                    ${(['dura', 'tierra', 'hierba'] as SurfaceId[])
+                      .map(
+                        (surf) =>
+                          `<button type="button" class="seg-btn ${d.superficie === surf ? 'active' : ''}" data-mp-surf="${surf}" ${enCurso ? 'disabled' : ''}>${SURFACES[surf].name}</button>`,
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Formato</label>
+                  <select class="select" data-ref="mpFormato" ${enCurso ? 'disabled' : ''}>
+                    ${(Object.keys(MATCH_FORMATS) as MatchFormatId[])
+                      .map(
+                        (fid) =>
+                          `<option value="${fid}" ${d.formatoId === fid ? 'selected' : ''}>${MATCH_FORMATS[fid].label}</option>`,
+                      )
+                      .join('')}
+                  </select>
+                </div>
+                <div class="mp-status ${red.estado === 'error' ? 'danger' : conectado ? 'ok' : ''}">
+                  Estado: <strong>${escaparHtml(etiquetaEstadoRed(red.estado))}</strong>
+                </div>
+                ${errorHtml}
+                <button type="button" class="btn btn-primary" data-action="mpCrear" ${generando || conectando || conectado ? 'disabled' : ''}>
+                  ${esperando ? 'Generar nuevo código' : generando ? 'Generando…' : 'Generar código de invitación'}
+                </button>
+              </div>
+
+              <div class="card">
+                <div class="card-title">Pasar códigos entre jugadores</div>
+                <div class="field">
+                  <label>1 · Código de invitación (envíaselo al Invitado)</label>
+                  <textarea class="input code-box" data-ref="mpCodigoInvitacion" readonly rows="4" placeholder="Pulsa «Generar código de invitación»">${escaparHtml(codigoInvitacion)}</textarea>
+                  <button type="button" class="btn btn-sm" data-action="mpCopiarInvitacion" ${codigoInvitacion ? '' : 'disabled'}>Copiar invitación</button>
+                </div>
+                <div class="field">
+                  <label>2 · Respuesta del Invitado (pégala aquí)</label>
+                  <textarea class="input code-box" data-ref="mpCodigoRespuesta" rows="4" placeholder="Pega aquí el código de respuesta del Invitado" ${enCurso ? 'disabled' : ''}>${escaparHtml(codigoRespuesta)}</textarea>
+                  <button type="button" class="btn btn-cyan" data-action="mpConectar" ${!codigoInvitacion || !codigoRespuesta.trim() || enCurso ? 'disabled' : ''}>Conectar con el Invitado</button>
+                </div>
+                <div class="inline-note">Cuando ambos códigos se intercambien, la conexión directa se abrirá y pasarás automáticamente a la sala de espera.</div>
+              </div>
+            </div>
+          </div>
+          <div class="screen-footer">
+            <button type="button" class="btn" data-action="mpSalir">Cancelar y volver al hub</button>
+            <span class="card-sub">WebRTC nativo · DataChannel ordenado · STUN público</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const q = <T extends HTMLElement>(ref: string): T =>
+      this.root.querySelector(`[data-ref="${ref}"]`) as T;
+
+    q<HTMLInputElement>('mpNombre').addEventListener('input', (e) => {
+      actions.setMpDraft({ nombreLocal: (e.target as HTMLInputElement).value });
+    });
+    this.root.querySelectorAll('[data-mp-surf]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const surf = (el as HTMLElement).dataset.mpSurf as SurfaceId | undefined;
+        if (surf) actions.setMpConfig({ superficie: surf });
+      });
+    });
+    q<HTMLSelectElement>('mpFormato').addEventListener('change', (e) => {
+      actions.setMpConfig({ formatoId: (e.target as HTMLSelectElement).value as MatchFormatId });
+    });
+    this.root.querySelector('[data-action="mpCrear"]')?.addEventListener('click', actions.crearSalaHost);
+    this.root.querySelector('[data-action="mpCopiarInvitacion"]')?.addEventListener('click', () => {
+      actions.copiarCodigoMp('invitacion');
+    });
+    q<HTMLTextAreaElement>('mpCodigoRespuesta').addEventListener('input', (e) => {
+      const valor = (e.target as HTMLTextAreaElement).value;
+      actions.setMpDraft({ codigoRespuesta: valor });
+      const btn = this.root.querySelector<HTMLButtonElement>('[data-action="mpConectar"]');
+      if (btn) btn.disabled = !red.codigoInvitacion || !valor.trim() || enCurso;
+    });
+    this.root.querySelector('[data-action="mpConectar"]')?.addEventListener('click', () => {
+      actions.conectarRespuestaHost();
+    });
+    this.root.querySelector('[data-action="mpSalir"]')?.addEventListener('click', actions.desconectarMp);
+  }
+
+  private renderMultijugadorUnir(state: UIState, actions: ScreenActions): void {
+    const d = state.multijugador;
+    const red = state.red;
+    const generando = red.estado === 'generando_codigo';
+    const esperando = red.estado === 'esperando_respuesta';
+    const conectando = red.estado === 'conectando';
+    const conectado = red.estado === 'conectado';
+    const enCurso = generando || esperando || conectando || conectado;
+    const nombre = escaparHtml(d.nombreLocal);
+    const codigoInvitacion = d.codigoInvitacion;
+    const codigoRespuesta = red.codigoRespuesta;
+    const errorHtml = red.error ? `<div class="mp-status danger">${escaparHtml(red.error)}</div>` : '';
+
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Unirse a sala · Invitado</div>
+              <h2 class="screen-title">Multijugador P2P</h2>
+            </div>
+            <span class="chip cyan">INVITADO</span>
+          </div>
+          <div class="screen-body">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">Tus datos</div>
+                <div class="field">
+                  <label>Tu nombre (Invitado)</label>
+                  <input class="input" maxlength="20" data-ref="mpNombre" value="${nombre}" ${enCurso ? 'disabled' : ''} />
+                </div>
+                <div class="field">
+                  <label>1 · Código de invitación del Host</label>
+                  <textarea class="input code-box" data-ref="mpCodigoInvitacion" rows="5" placeholder="Pega aquí el código de invitación que te ha enviado el Host" ${enCurso ? 'disabled' : ''}>${escaparHtml(codigoInvitacion)}</textarea>
+                </div>
+                <div class="mp-status ${red.estado === 'error' ? 'danger' : conectado ? 'ok' : ''}">
+                  Estado: <strong>${escaparHtml(etiquetaEstadoRed(red.estado))}</strong>
+                </div>
+                ${errorHtml}
+                <button type="button" class="btn btn-primary" data-action="mpGenerarRespuesta" ${!codigoInvitacion.trim() || generando || conectando || conectado ? 'disabled' : ''}>
+                  ${esperando ? 'Regenerar respuesta' : generando ? 'Generando…' : 'Generar código de respuesta'}
+                </button>
+              </div>
+
+              <div class="card">
+                <div class="card-title">Respuesta para el Host</div>
+                <div class="field">
+                  <label>2 · Código de respuesta (envíaselo al Host)</label>
+                  <textarea class="input code-box" data-ref="mpCodigoRespuesta" readonly rows="5" placeholder="Aquí aparecerá tu código de respuesta">${escaparHtml(codigoRespuesta)}</textarea>
+                  <button type="button" class="btn btn-sm" data-action="mpCopiarRespuesta" ${codigoRespuesta ? '' : 'disabled'}>Copiar respuesta</button>
+                </div>
+                <div class="inline-note">Envía el código de respuesta al Host. Cuando lo pegue y conecte, la sala de espera se abrirá automáticamente en ambos navegadores.</div>
+              </div>
+            </div>
+          </div>
+          <div class="screen-footer">
+            <button type="button" class="btn" data-action="mpSalir">Cancelar y volver al hub</button>
+            <span class="card-sub">WebRTC nativo · DataChannel ordenado · STUN público</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const q = <T extends HTMLElement>(ref: string): T =>
+      this.root.querySelector(`[data-ref="${ref}"]`) as T;
+
+    q<HTMLInputElement>('mpNombre').addEventListener('input', (e) => {
+      actions.setMpDraft({ nombreLocal: (e.target as HTMLInputElement).value });
+    });
+    q<HTMLTextAreaElement>('mpCodigoInvitacion').addEventListener('input', (e) => {
+      const valor = (e.target as HTMLTextAreaElement).value;
+      actions.setMpDraft({ codigoInvitacion: valor });
+      const btn = this.root.querySelector<HTMLButtonElement>('[data-action="mpGenerarRespuesta"]');
+      if (btn) btn.disabled = !valor.trim() || generando || conectando || conectado;
+    });
+    this.root.querySelector('[data-action="mpGenerarRespuesta"]')?.addEventListener('click', () => {
+      actions.generarRespuestaInvitado();
+    });
+    this.root.querySelector('[data-action="mpCopiarRespuesta"]')?.addEventListener('click', () => {
+      actions.copiarCodigoMp('respuesta');
+    });
+    this.root.querySelector('[data-action="mpSalir"]')?.addEventListener('click', actions.desconectarMp);
+  }
+
+  private renderMultijugadorLobby(state: UIState, actions: ScreenActions): void {
+    const d = state.multijugador;
+    const red = state.red;
+    const esHost = red.rol === 'host';
+    const nombreHost = esHost ? d.nombreLocal.trim() || 'HOST' : d.rivalNombre.trim() || 'HOST';
+    const nombreInvitado = esHost
+      ? d.rivalNombre.trim() || 'INVITADO'
+      : d.nombreLocal.trim() || 'INVITADO';
+    const conectado = red.estado === 'conectado';
+    const listoParaIniciar = esHost && conectado && d.listoLocal && d.listoRival;
+    const pingTexto = red.latenciaMs !== null ? `${red.latenciaMs} ms` : 'Midiendo…';
+    const errorHtml = red.error ? `<div class="mp-status danger">${escaparHtml(red.error)}</div>` : '';
+    const chipListo = (listo: boolean): string =>
+      `<span class="chip ${listo ? 'ok' : 'danger'}">${listo ? 'LISTO' : 'NO LISTO'}</span>`;
+
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel medium">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Sala de espera P2P</div>
+              <h2 class="screen-title">Lobby</h2>
+            </div>
+            <span class="chip ${esHost ? 'lime' : 'cyan'}">${esHost ? 'HOST' : 'INVITADO'}</span>
+          </div>
+          <div class="screen-body">
+            <div class="kpi-strip">
+              <div class="kpi-box">
+                <div class="kpi-label">Host</div>
+                <div class="kpi-val" style="font-size:1.05rem;">${escaparHtml(nombreHost)}</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-label">Invitado / Rival</div>
+                <div class="kpi-val" style="font-size:1.05rem;">${escaparHtml(nombreInvitado)}</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-label">Conexión</div>
+                <div class="kpi-val ${conectado ? 'lime' : 'gold'}" style="font-size:1.05rem;">${escaparHtml(etiquetaEstadoRed(red.estado))}</div>
+              </div>
+              <div class="kpi-box">
+                <div class="kpi-label">Ping P2P</div>
+                <div class="kpi-val cyan" style="font-size:1.25rem;">${escaparHtml(pingTexto)}</div>
+              </div>
+            </div>
+            ${errorHtml}
+            <div class="card">
+              <div class="card-title">
+                <span>Partido configurado por el Host</span>
+                <span class="chip">${SURFACES[d.superficie].shortName} · ${MATCH_FORMATS[d.formatoId].label}</span>
+              </div>
+              <div class="mp-ready-row">
+                <div><strong>Tú</strong> (${esHost ? 'Host' : 'Invitado'}) ${chipListo(d.listoLocal)}</div>
+                <div><strong>Rival</strong> ${chipListo(d.listoRival)}</div>
+              </div>
+              <div class="inline-note">
+                ${esHost ? 'Cuando ambos estén listos podrás iniciar el partido. El Host simula el partido y envía el estado al Invitado.' : 'Pulsa «Estoy listo» y espera a que el Host inicie el partido.'}
+              </div>
+            </div>
+            <div class="card-sub">
+              ${d.listoLocal ? 'Puedes cancelar tu estado de listo mientras esperas.' : 'Marca que estás listo para jugar cuando el rival también lo esté.'}
+            </div>
+          </div>
+          <div class="screen-footer">
+            <button type="button" class="btn" data-action="mpSalir">Salir de la sala</button>
+            <div class="mp-footer-actions">
+              <button type="button" class="btn ${d.listoLocal ? 'btn-gold' : 'btn-cyan'}" data-action="mpToggleListo" ${conectado ? '' : 'disabled'}>
+                ${d.listoLocal ? 'Cancelar listo' : 'Estoy listo'}
+              </button>
+              <button type="button" class="btn btn-primary btn-lg" data-action="mpIniciar" ${listoParaIniciar ? '' : 'disabled'}>
+                ${esHost ? 'Iniciar partido' : 'Esperando al Host…'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector('[data-action="mpSalir"]')?.addEventListener('click', actions.desconectarMp);
+    this.root.querySelector('[data-action="mpToggleListo"]')?.addEventListener('click', actions.alternarListoMp);
+    this.root.querySelector('[data-action="mpIniciar"]')?.addEventListener('click', actions.iniciarPartidoMp);
+  }
+
+  private renderMultijugadorDesconectado(state: UIState, actions: ScreenActions): void {
+    const mensaje = state.multijugador.mensajeDesconexion.trim();
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel narrow">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Multijugador P2P</div>
+              <h2 class="screen-title">Conexión perdida</h2>
+            </div>
+            <span class="chip danger">DESCONECTADO</span>
+          </div>
+          <div class="screen-body">
+            <div class="mp-disconnect-box">
+              <strong>El rival se ha desconectado de la partida.</strong>
+              <p>${escaparHtml(mensaje || 'La conexión directa P2P se ha cerrado antes de terminar el partido.')}</p>
+              <p class="card-sub">Puedes volver al menú principal y crear una nueva sala para jugar otra partida.</p>
+            </div>
+          </div>
+          <div class="screen-footer">
+            <button type="button" class="btn" data-action="mpHub">Ir al hub P2P</button>
+            <button type="button" class="btn btn-primary btn-lg" data-action="mpMenu">Volver al menú principal</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector('[data-action="mpMenu"]')?.addEventListener('click', actions.volverAlMenuDesdeMp);
+    this.root.querySelector('[data-action="mpHub"]')?.addEventListener('click', actions.irAlHubMp);
   }
 
   private bindNav(actions: ScreenActions): void {

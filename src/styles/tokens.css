@@ -1,35 +1,38 @@
 :root {
-  --bg: #05070c;
-  --bg-elevated: #0b101b;
-  --panel: rgba(5, 8, 14, 0.86);
-  --panel-strong: rgba(5, 8, 14, 0.94);
-  --panel-soft: rgba(15, 23, 42, 0.62);
-  --line: rgba(255, 255, 255, 0.16);
-  --line-strong: rgba(255, 255, 255, 0.28);
+  --bg: #0b1026;
+  --bg-elevated: #141c3a;
+  --panel: #111a36;
+  --panel-strong: #0b1228;
+  --panel-soft: #182348;
+  --line: #33437d;
+  --line-strong: #6f86d6;
+
+  --ink: #05070c;
 
   --lime: #d6fe00;
-  --lime-dim: rgba(214, 254, 0, 0.16);
-  --lime-glow: rgba(214, 254, 0, 0.38);
+  --lime-dim: #2a3a0c;
+  --lime-glow: #d6fe00;
   --cyan: #38bdf8;
-  --cyan-dim: rgba(56, 189, 248, 0.16);
+  --cyan-dim: #0d2f4d;
   --gold: #facc15;
-  --gold-dim: rgba(250, 204, 21, 0.18);
+  --gold-dim: #3d320a;
   --orange: #fb923c;
   --danger: #ff4d4d;
-  --danger-dim: rgba(255, 77, 77, 0.18);
+  --danger-dim: #3d1414;
   --ok: #4ade80;
-  --ok-dim: rgba(74, 222, 128, 0.16);
+  --ok-dim: #0f3320;
 
-  --text: #f8fafc;
-  --muted: #94a3b8;
+  --text: #ffffff;
+  --muted: #a9b6e0;
 
-  --font-display: 'Rajdhani', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-display: ui-monospace, 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
 
-  --radius-sm: 6px;
-  --radius-md: 12px;
-  --radius-lg: 18px;
-  --shadow-panel: 0 20px 56px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line);
-  --shadow-lime: 0 0 24px rgba(214, 254, 0, 0.28);
-  --transition: 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --shadow-panel: 6px 6px 0 0 #000000;
+  --shadow-lime: 4px 4px 0 0 #000000;
+  --shadow-hard: 4px 4px 0 0 #000000;
+  --transition: 90ms linear;
 }
