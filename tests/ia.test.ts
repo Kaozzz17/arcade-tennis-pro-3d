@@ -84,6 +84,61 @@ describe('IA Táctica y Física Magnus', () => {
     expect(tired).toBeLessThan(fresh);
   });
 
+  it('la IA deja pasar las bolas que van claramente fuera en lugar de devolverlas', () => {
+    const p = QUICK_MATCH_PRESETS[0]!;
+    const baseActor = {
+      country: 'ESP',
+      doublesSide: 'deuce' as const,
+      style: 'equilibrado' as const,
+      favSurface: 'dura' as const,
+      shirt: '#d6fe00',
+      shorts: '#000',
+      pelo: '#000',
+      piel: '#d9a77e',
+      stats: { ...p.stats },
+      difficulty: 'pro' as const,
+    };
+    const match = new TennisMatch({
+      context: 'quick',
+      mode: 'singles',
+      surface: 'dura',
+      difficulty: 'pro',
+      format: { ...MATCH_FORMATS.rapido },
+      actors: [
+        { ...baseActor, id: 'p1', name: 'P1', team: 0, controller: 'human' },
+        { ...baseActor, id: 'cpu', name: 'CPU', team: 1, controller: 'ai' },
+      ],
+    });
+    const ball = match.ball;
+    ball.inPlay = true;
+    ball.lastTeam = 0;
+    ball.lastActorId = 'p1';
+    ball.serveActive = false;
+    ball.totalBounces = 0;
+    ball.x = 0;
+    ball.y = 4;
+    ball.z = 1.4;
+    ball.vx = 10;
+    ball.vy = -9;
+    ball.vz = 2;
+    ball.spinX = 0;
+    ball.spinY = 0;
+    ball.age = 0;
+    const cpu = match.actors[1]!;
+    cpu.x = 8;
+    cpu.y = -9;
+    const decision = decideAIAction({
+      actor: cpu,
+      teammates: [],
+      opponents: [match.actors[0]!],
+      ball,
+      surface: 'dura',
+      mode: 'singles',
+      rng: () => 0.5,
+    });
+    expect(decision.shouldSwing).toBe(false);
+  });
+
   it('el compañero IA en dobles 2v2 obedece la orden back / net / defend', () => {
     const p = QUICK_MATCH_PRESETS[0]!;
     const match = new TennisMatch({

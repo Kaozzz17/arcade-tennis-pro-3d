@@ -251,6 +251,34 @@ describe('Códigos de sala P2P (base64url compacto)', () => {
     expect(decodificarCodigoSala(conEspacios)).toEqual({ tipo: 'answer', sdp });
   });
 
+  it('comprime el código compacto respecto al JSON base64url antiguo', () => {
+    const sdp =
+      'v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' +
+      'a=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n' +
+      'c=IN IP4 0.0.0.0\r\na=rtcp-mux\r\na=ice-ufrag:abcd\r\na=ice-pwd:1234567890abcdefghijklmnop\r\n' +
+      'a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\n' +
+      'a=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n' +
+      'a=candidate:1234567890 1 udp 2122260223 192.168.1.4 54545 typ host generation 0\r\n' +
+      'a=end-of-candidates\r\n';
+    const codigo = codificarCodigoSala({ tipo: 'offer', sdp });
+    const legacy = aBase64Url(JSON.stringify({ v: 1, t: 'o', s: sdp }));
+    expect(codigo.length).toBeLessThan(legacy.length * 0.7);
+    expect(decodificarCodigoSala(codigo)).toEqual({ tipo: 'offer', sdp });
+  });
+
+  it('extrae el código aunque venga envuelto en texto de chat, fences o comillas', () => {
+    const sdp = 'v=0\r\na=answer\r\na=ice-ufrag:chat\r\n';
+    const codigo = codificarCodigoSala({ tipo: 'answer', sdp });
+    const envuelto =
+      'Aquí tienes el código de respuesta:\n\n' +
+      `\`\`\`\n${codigo.slice(0, 25)}\n${codigo.slice(25)}\n\`\`\`\n\n` +
+      'Pégalo en la pantalla del Host.';
+    expect(decodificarCodigoSala(envuelto)).toEqual({ tipo: 'answer', sdp });
+
+    const conTextoYPadding = `Código: "${codigo}=" ¡listo!`;
+    expect(decodificarCodigoSala(conTextoYPadding)).toEqual({ tipo: 'answer', sdp });
+  });
+
   it('rechaza códigos vacíos con error tipado codigo_vacio', () => {
     expect(capturarErrorRed(() => decodificarCodigoSala('')).codigo).toBe('codigo_vacio');
     expect(capturarErrorRed(() => decodificarCodigoSala('   \n\t ')).codigo).toBe('codigo_vacio');
@@ -501,6 +529,112 @@ describe('Entrada remota del Invitado en el motor autoritativo', () => {
     expect(match.drainEvents().some((ev) => ev.type === 'hit')).toBe(true);
     expect(match.ball.lastTeam).toBe(1);
     expect(match.ball.vy).toBeGreaterThan(0);
+  });
+});
+
+class FakeRTCPeerConnection {
+  iceGatheringState: RTCIceGatheringState = 'complete';
+  iceConnectionState: RTCIceConnectionState = 'new';
+  connectionState: RTCPeerConnectionState = 'new';
+  localDescription: RTCSessionDescriptionInit | null = null;
+
+  createDataChannel(): RTCDataChannel {
+    const canal = {
+      readyState: 'connecting' as RTCDataChannelState,
+      onopen: null,
+      onclose: null,
+      onerror: null,
+      onmessage: null,
+      close: (): void => undefined,
+      send: (): void => undefined,
+    };
+    return canal as unknown as RTCDataChannel;
+  }
+
+  async createOffer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'offer', sdp: 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' };
+  }
+
+  async createAnswer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'answer', sdp: 'v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' };
+  }
+
+  async setLocalDescription(descripcion: RTCSessionDescriptionInit): Promise<void> {
+    this.localDescription = descripcion;
+  }
+
+  async setRemoteDescription(): Promise<void> {
+    // Simula la aplicación de la descripción remota sin establecer ICE real.
+  }
+
+  addEventListener(): void {
+    // Sin eventos ICE: el estado de gathering ya es "complete".
+  }
+
+  removeEventListener(): void {
+    // Sin listeners que retirar.
+  }
+
+  close(): void {
+    this.connectionState = 'closed';
+  }
+}
+
+function conPeerSimulado<T>(fn: () => Promise<T>): Promise<T> {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection');
+  Object.defineProperty(globalThis, 'RTCPeerConnection', {
+    configurable: true,
+    writable: true,
+    value: FakeRTCPeerConnection,
+  });
+  return fn().finally(() => {
+    if (descriptor) {
+      Object.defineProperty(globalThis, 'RTCPeerConnection', descriptor);
+    } else {
+      delete (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection;
+    }
+  });
+}
+
+describe('Cliente P2P con WebRTC simulado', () => {
+  it('el Invitado genera su código de respuesta y lo expone en el estado', async () => {
+    await conPeerSimulado(async () => {
+      const cliente = new ClienteRedP2P();
+      const oferta = codificarCodigoSala({ tipo: 'offer', sdp: 'v=0\r\na=offer\r\n' });
+      const codigo = await cliente.unirseSalaInvitado(oferta, 'LUIS');
+      const estado = cliente.obtenerEstado();
+      expect(estado.rol).toBe('invitado');
+      expect(estado.estado).toBe('esperando_respuesta');
+      expect(estado.codigoRespuesta).toBe(codigo);
+      expect(decodificarCodigoSala(codigo).tipo).toBe('answer');
+      cliente.desconectar();
+      expect(estado.codigoRespuesta).toBe(codigo);
+    });
+  });
+
+  it('el Host cancela la conexión si ICE no conecta dentro del tiempo límite', async () => {
+    await conPeerSimulado(async () => {
+      const errores: ErrorRed[] = [];
+      const cliente = new ClienteRedP2P(
+        { onError: (error) => errores.push(error) },
+        { conexionTimeoutMs: 15, iceTimeoutMs: 10 },
+      );
+      await cliente.crearSalaHost('HOST', makeSala());
+      const respuesta = codificarCodigoSala({
+        tipo: 'answer',
+        sdp: 'v=0\r\na=answer\r\n',
+      });
+      await cliente.conectarRespuestaHost(respuesta);
+      expect(cliente.obtenerEstado().estado).toBe('conectando');
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const estado = cliente.obtenerEstado();
+      expect(estado.estado).toBe('error');
+      expect(estado.error).toContain('No se pudo establecer la conexión P2P');
+      expect(estado.codigoInvitacion).toBe('');
+      expect(errores.at(-1)?.codigo).toBe('conexion_fallida');
+      cliente.desconectar();
+      expect(cliente.obtenerEstado().estado).toBe('desconectado');
+    });
   });
 });
 

@@ -28,19 +28,22 @@ export class Renderer3D {
   private timeSec = 0;
   private width = 1280;
   private height = 720;
+  private currentSurface: SurfaceId;
 
   constructor(container: HTMLElement, fallbackCanvas: HTMLCanvasElement, surface: SurfaceId) {
     this.container = container;
     this.fallbackCanvas = fallbackCanvas;
     this.width = container.clientWidth || window.innerWidth;
     this.height = container.clientHeight || window.innerHeight;
+    this.currentSurface = surface;
 
-    // Vivid arcade backdrop with subtle distance fog
+    // Vivid arcade backdrop with subtle distance fog (tinted per surface)
     this.scene.background = new THREE.Color(0x0f1836);
-    this.scene.fog = new THREE.Fog(0x0f1836, 52, 138);
+    this.scene.fog = new THREE.Fog(0x0f1836, 60, 165);
 
-    this.camera = new THREE.PerspectiveCamera(46, this.width / Math.max(1, this.height), 0.2, 160);
-    this.camera.position.set(0, 10.5, 22);
+    this.camera = new THREE.PerspectiveCamera(46, this.width / Math.max(1, this.height), 0.2, 190);
+    this.camera.position.set(0, 11.2, 25);
+    this.aplicarAmbienteSuperficie(surface);
 
     // High-contrast arcade lighting (hard shadows, flat materials)
     const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x2a2350, 1.0);
@@ -51,11 +54,11 @@ export class Renderer3D {
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.near = 4;
-    key.shadow.camera.far = 75;
-    key.shadow.camera.left = -20;
-    key.shadow.camera.right = 20;
-    key.shadow.camera.top = 22;
-    key.shadow.camera.bottom = -22;
+    key.shadow.camera.far = 95;
+    key.shadow.camera.left = -24;
+    key.shadow.camera.right = 24;
+    key.shadow.camera.top = 27;
+    key.shadow.camera.bottom = -27;
     key.shadow.bias = -0.0005;
     this.scene.add(key);
 
@@ -154,8 +157,41 @@ export class Renderer3D {
     this.cameraMode = mode;
   }
 
+  private aplicarAmbienteSuperficie(surface: SurfaceId): void {
+    const paletas: Record<SurfaceId, { fondo: number; niebla: number }> = {
+      dura: { fondo: 0x0c1838, niebla: 0x0d1a3a },
+      tierra: { fondo: 0x251426, niebla: 0x24141f },
+      hierba: { fondo: 0x0a2018, niebla: 0x0c241b },
+    };
+    const pal = paletas[surface];
+    (this.scene.background as THREE.Color).setHex(pal.fondo);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(pal.niebla);
+    }
+  }
+
   setSurface(surface: SurfaceId): void {
+    if (surface !== this.currentSurface) {
+      this.currentSurface = surface;
+      this.aplicarAmbienteSuperficie(surface);
+    }
     this.stadium.setSurface(surface);
+  }
+
+  /** Proyecta un punto del mundo 3D a coordenadas CSS de pantalla (para anclar el HUD). */
+  projectToScreen(worldX: number, worldY: number, worldZ: number): {
+    x: number;
+    y: number;
+    visible: boolean;
+  } {
+    const v = new THREE.Vector3(worldX, worldY, worldZ);
+    this.camera.updateMatrixWorld();
+    v.project(this.camera);
+    return {
+      x: (v.x * 0.5 + 0.5) * this.width,
+      y: (-v.y * 0.5 + 0.5) * this.height,
+      visible: v.z > -1 && v.z < 1,
+    };
   }
 
   resize(): void {
@@ -254,28 +290,28 @@ export class Renderer3D {
     const lookAt = new THREE.Vector3(match.ball.x * 0.22, 1.1, 0);
 
     if (match.hawkeye.active) {
-      targetPos.set(match.hawkeye.x + 2.4, 2.25, match.hawkeye.y + 3.2);
+      targetPos.set(match.hawkeye.x + 2.7, 2.5, match.hawkeye.y + 3.6);
       lookAt.set(match.hawkeye.x, 0.12, match.hawkeye.y);
     } else if (isHeroMenu) {
       this.heroOrbitAngle += dt * 0.14;
-      targetPos.set(Math.sin(this.heroOrbitAngle) * 14, 7.6, 17.5 + Math.cos(this.heroOrbitAngle) * 2.5);
-      lookAt.set(0, 1.0, -1.5);
+      targetPos.set(Math.sin(this.heroOrbitAngle) * 16, 8.6, 20 + Math.cos(this.heroOrbitAngle) * 3);
+      lookAt.set(0, 1.0, -1.8);
     } else if (this.cameraMode === 'broadcast') {
-      targetPos.set(16.5, 11.2, 14.2);
-      lookAt.set(0, 0.8, 0);
+      targetPos.set(18.8, 12.6, 16.4);
+      lookAt.set(0, 0.9, 0);
     } else if (this.cameraMode === 'low') {
       const followX = match.getHumanActor()?.x ?? match.ball.x * 0.35;
-      targetPos.set(followX * 0.55, 4.1, 18.2);
-      lookAt.set(match.ball.x * 0.25, 1.4, -3.5);
+      targetPos.set(followX * 0.55, 4.6, 21.0);
+      lookAt.set(match.ball.x * 0.25, 1.5, -4.0);
     } else {
       // Pro behind-baseline camera
       const human = match.getHumanActor();
       const followX = (human?.x ?? 0) * 0.38 + match.ball.x * 0.16;
-      targetPos.set(followX, 8.8, 21.8);
-      lookAt.set(followX * 0.25, 1.05, -2.0);
+      targetPos.set(followX, 9.7, 24.9);
+      lookAt.set(followX * 0.25, 1.1, -2.3);
     }
 
-    this.camera.position.lerp(targetPos, Math.min(1, dt * 6.5));
+    this.camera.position.lerp(targetPos, Math.min(1, dt * 7.0));
     this.camera.position.x += shakeX;
     this.camera.position.y += shakeY;
     this.camera.lookAt(lookAt);
@@ -300,7 +336,7 @@ export class Renderer3D {
     ctx.fillStyle = '#0f1836';
     ctx.fillRect(0, 0, w, h);
 
-    const scale = Math.min(w / 18, h / 32);
+    const scale = Math.min(w / 21, h / 37);
     const cx = w / 2;
     const cy = h / 2;
     const tx = (x: number) => cx + x * scale;

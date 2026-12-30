@@ -38,17 +38,17 @@ class MemoryStorage implements Storage {
   }
 }
 
-describe('Carrera Top 100 ATP', () => {
-  it('crea exactamente 100 jugadores con npc_1 SANDRO REY (3250 pts) y jugador #100 (15 pts)', () => {
+describe('Carrera Top 250 ATP', () => {
+  it('crea exactamente 250 jugadores con npc_1 JANNIK SINNER (3250 pts) y jugador #250 (2 pts)', () => {
     const career = createNewCareer({ playerName: 'TEST PRO' });
-    expect(career.rankings).toHaveLength(100);
+    expect(career.rankings).toHaveLength(250);
     const boss = career.rankings.find((r) => r.id === 'npc_1');
-    expect(boss?.name).toBe('SANDRO REY');
+    expect(boss?.name).toBe('JANNIK SINNER');
     expect(boss?.rank).toBe(1);
     expect(boss?.points).toBe(3250);
     const player = getPlayerEntry(career);
-    expect(player?.rank).toBe(100);
-    expect(player?.points).toBe(15);
+    expect(player?.rank).toBe(250);
+    expect(player?.points).toBe(2);
     expect(career.calendar).toHaveLength(40);
   });
 
@@ -94,7 +94,7 @@ describe('Carrera Top 100 ATP', () => {
 
     recomputeRankings(career);
     expect(career.rankings[0]?.rank).toBe(1);
-    expect(career.rankings[99]?.rank).toBe(100);
+    expect(career.rankings[249]?.rank).toBe(250);
   });
 
   it('startTournament baraja sin duplicar NPCs en el cuadro', () => {

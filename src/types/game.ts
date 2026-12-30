@@ -29,7 +29,7 @@ export type CameraMode = 'pro' | 'broadcast' | 'low';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
-export type MatchFormatId = 'rapido' | 'pro' | 'set' | 'partido';
+export type MatchFormatId = 'rapido' | 'pro' | 'set' | 'partido' | 'cinco_sets';
 
 export type MatchMode = 'singles' | 'doubles';
 
@@ -541,6 +541,8 @@ export interface ConfigSalaP2P {
   formatoId: MatchFormatId;
   nombreHost: string;
   nombreInvitado: string;
+  /** Modalidad de la sala; ausente en códigos antiguos = individuales. */
+  modo?: MatchMode;
 }
 
 export interface ActorRed {

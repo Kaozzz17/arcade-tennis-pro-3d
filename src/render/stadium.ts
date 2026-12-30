@@ -28,7 +28,7 @@ export class StadiumBuilder {
     const flat = { flatShading: true, roughness: 1, metalness: 0 };
 
     // Ground arena apron
-    const apronGeo = new THREE.PlaneGeometry(78, 92);
+    const apronGeo = new THREE.PlaneGeometry(88, 108);
     const apronMat = new THREE.MeshStandardMaterial({
       color: 0x16204a,
       ...flat,

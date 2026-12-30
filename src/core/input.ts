@@ -24,9 +24,16 @@ export class InputManager {
   private enabled = true;
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      (e.target instanceof HTMLElement && e.target.isContentEditable)
+    ) {
       return;
     }
+    // No secuestrar atajos del navegador (Ctrl+V al pegar códigos, Ctrl+C, etc.).
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = e.code;
     if (
       code === 'Space' ||

@@ -179,6 +179,7 @@ export class PlayerRig3D {
     // Reset dynamic pose
     this.group.rotation.z = 0;
     this.group.rotation.x = 0;
+    this.torso.rotation.z = 0;
     let bodyY: number;
 
     if (actor.diveTimer > 0) {
@@ -186,45 +187,86 @@ export class PlayerRig3D {
       this.group.rotation.z = actor.diveDirX >= 0 ? -0.95 : 0.95;
       bodyY = 0.35;
       this.rightArmPivot.rotation.set(-1.3, 0, -0.4);
+      this.leftArmPivot.rotation.set(-0.8, 0, 0.35);
     } else if (actor.celebrationTimer > 0) {
       // Trophy / fist pump bounce
-      bodyY = Math.abs(Math.sin(timeSec * 8)) * 0.22;
-      this.rightArmPivot.rotation.set(-2.5 + Math.sin(timeSec * 12) * 0.2, 0, -0.2);
-      this.leftArmPivot.rotation.set(-1.8, 0, 0.3);
+      bodyY = Math.abs(Math.sin(timeSec * 9)) * 0.26;
+      this.rightArmPivot.rotation.set(-2.6 + Math.sin(timeSec * 13) * 0.25, 0, -0.2);
+      this.leftArmPivot.rotation.set(-2.1 + Math.cos(timeSec * 11) * 0.2, 0, 0.35);
     } else if (speed > 0.4) {
-      this.stridePhase += dt * (4 + speed * 1.4);
+      this.stridePhase += dt * (4.5 + speed * 1.6);
       const s = Math.sin(this.stridePhase);
-      this.leftLegPivot.rotation.x = s * 0.58;
-      this.rightLegPivot.rotation.x = -s * 0.58;
-      this.leftArmPivot.rotation.x = -s * 0.45;
-      bodyY = Math.abs(Math.cos(this.stridePhase)) * 0.08;
+      this.leftLegPivot.rotation.x = s * 0.62;
+      this.rightLegPivot.rotation.x = -s * 0.62;
+      this.leftArmPivot.rotation.x = -s * 0.5;
+      bodyY = Math.abs(Math.cos(this.stridePhase)) * 0.09;
+      this.torso.rotation.z = actor.vx * -0.025;
       if (actor.slideTimer > 0) {
-        this.group.rotation.x = -0.18;
+        this.group.rotation.x = -0.2;
+        this.group.rotation.z = actor.vx >= 0 ? -0.12 : 0.12;
       }
     } else {
       this.leftLegPivot.rotation.x *= 0.8;
       this.rightLegPivot.rotation.x *= 0.8;
       this.leftArmPivot.rotation.x *= 0.8;
-      const splitBounce = actor.splitStepTimer > 0 ? Math.sin(timeSec * 22) * 0.09 : Math.sin(timeSec * 3.5) * 0.025;
+      const splitBounce = actor.splitStepTimer > 0 ? Math.sin(timeSec * 22) * 0.1 : Math.sin(timeSec * 3.5) * 0.025;
       bodyY = Math.max(0, splitBounce);
     }
 
-    // Swing animation
+    // Swing animation (pose diferenciada por tipo de golpe)
     if (actor.swingTimer > 0) {
-      const p = 1 - actor.swingTimer / 0.3;
-      if (actor.swingType === 'smash' || actor.swingType === 'special') {
-        this.rightArmPivot.rotation.set(-2.6 + p * 2.4, 0, -0.15);
-        this.torso.rotation.x = 0.14;
-      } else {
-        this.rightArmPivot.rotation.set(-0.9 - Math.sin(p * Math.PI) * 0.7, -1.2 + p * 2.8, -0.35);
-        this.torso.rotation.y = -0.3 + p * 0.65;
+      const p = Math.max(0, Math.min(1, 1 - actor.swingTimer / 0.32));
+      const arc = Math.sin(p * Math.PI);
+      switch (actor.swingType) {
+        case 'smash':
+          this.rightArmPivot.rotation.set(-2.75 + p * 2.7, 0, -0.15);
+          this.leftArmPivot.rotation.set(-0.9 + p * 0.4, 0, 0.25);
+          this.torso.rotation.x = -0.16 + p * 0.38;
+          bodyY = Math.max(bodyY, arc * 0.16);
+          break;
+        case 'special':
+          this.rightArmPivot.rotation.set(-2.9 + p * 3.2, -0.8 + p * 1.6, -0.6);
+          this.leftArmPivot.rotation.set(-1.2 + p * 0.5, 0.5, 0.4);
+          this.torso.rotation.y = -0.7 + p * 1.4;
+          this.torso.rotation.x = 0.12;
+          bodyY = Math.max(bodyY, arc * 0.14);
+          break;
+        case 'topspin':
+          this.rightArmPivot.rotation.set(-1.35 + arc * 0.4, -1.25 + p * 2.7, -0.35);
+          this.leftArmPivot.rotation.set(-0.5, 0.2, 0.3);
+          this.torso.rotation.y = -0.38 + p * 0.78;
+          bodyY = Math.max(bodyY, arc * 0.07);
+          break;
+        case 'slice':
+          this.rightArmPivot.rotation.set(-0.2 - p * 1.2, -1.3 + p * 2.4, -0.55);
+          this.leftArmPivot.rotation.set(-0.4, 0.25, 0.35);
+          this.torso.rotation.y = -0.28 + p * 0.52;
+          this.torso.rotation.x = 0.1;
+          break;
+        case 'lob':
+        case 'drop':
+          this.rightArmPivot.rotation.set(-0.7 - arc * 0.9, -1.0 + p * 2.0, -0.4);
+          this.torso.rotation.y = -0.2 + p * 0.4;
+          break;
+        case 'volley':
+          this.rightArmPivot.rotation.set(-1.1, -0.9 + p * 1.5, -0.3);
+          this.leftArmPivot.rotation.set(-0.6, 0.15, 0.35);
+          this.torso.rotation.y = -0.18 + p * 0.36;
+          break;
+        default:
+          this.rightArmPivot.rotation.set(-0.95 - arc * 0.55, -1.25 + p * 2.85, -0.35);
+          this.leftArmPivot.rotation.set(-0.45, 0.2, 0.3);
+          this.torso.rotation.y = -0.32 + p * 0.68;
+          break;
       }
     } else if (actor.charging) {
       this.rightArmPivot.rotation.set(-0.55, -1.1, -0.45);
+      this.leftArmPivot.rotation.set(-0.3, 0.2, 0.25);
       this.torso.rotation.y = -0.35;
       this.torso.rotation.x = 0.06;
     } else if (actor.celebrationTimer <= 0 && actor.diveTimer <= 0) {
       this.rightArmPivot.rotation.set(-0.4, 0.25, -0.2);
+      this.leftArmPivot.rotation.set(0, 0, 0);
       this.torso.rotation.y *= 0.85;
       this.torso.rotation.x *= 0.85;
     }

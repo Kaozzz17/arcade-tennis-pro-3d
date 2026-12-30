@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COURT,
   ESTAMINA,
   MATCH_FORMATS,
   QUICK_MATCH_PRESETS,
@@ -549,6 +550,12 @@ describe('Stamina: drenaje, recuperación y penalizaciones', () => {
 });
 
 describe('Reglas ITF y puntuación', () => {
+  it('incluye formato Grand Slam al mejor de 5 sets', () => {
+    expect(MATCH_FORMATS.cinco_sets.setsToWin).toBe(3);
+    expect(MATCH_FORMATS.cinco_sets.gamesPerSet).toBe(6);
+    expect(MATCH_FORMATS.cinco_sets.winByTwo).toBe(true);
+  });
+
   it('progresa 0 -> 15 -> 30 -> 40 -> Deuce -> Ventaja -> Juego', () => {
     const match = new TennisMatch(makeTestConfig('set'));
     match.awardPoint(0);
@@ -607,9 +614,9 @@ describe('Reglas ITF y puntuación', () => {
   });
 
   it('detecta líneas IN/OUT con precisión ITF y distancia en cm', () => {
-    const inside = evaluateLineCall(4.0, 5.0, 'singles', false, 'deuce', 1);
+    const inside = evaluateLineCall(COURT.SINGLES_HALF_X - 0.2, 5.0, 'singles', false, 'deuce', 1);
     expect(inside.inBounds).toBe(true);
-    const outside = evaluateLineCall(4.35, 5.0, 'singles', false, 'deuce', 1);
+    const outside = evaluateLineCall(COURT.SINGLES_HALF_X + 0.35, 5.0, 'singles', false, 'deuce', 1);
     expect(outside.inBounds).toBe(false);
     expect(outside.distCm).toBeGreaterThan(10);
   });

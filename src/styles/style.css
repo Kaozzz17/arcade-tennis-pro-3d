@@ -458,6 +458,157 @@ select {
   transform: translateX(-50%);
 }
 
+.timing-meter-wrap {
+  display: none;
+}
+
+/* ==================== MEDIDOR FLOTANTE SOBRE LA CABEZA ==================== */
+.float-meter {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 112px;
+  transform: translate(-50%, -112%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  z-index: 6;
+}
+
+.float-meter.visible {
+  opacity: 0.92;
+}
+
+.float-stamina {
+  width: 68px;
+  height: 6px;
+  background: rgba(6, 11, 28, 0.45);
+  border: 1px solid rgba(248, 250, 252, 0.35);
+  border-radius: 3px;
+  overflow: hidden;
+  backdrop-filter: blur(2px);
+}
+
+.float-stamina-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #4ade80, #d6fe00);
+  transition: width 110ms linear;
+}
+
+.float-stamina.low .float-stamina-fill {
+  background: linear-gradient(90deg, #fb923c, #facc15);
+}
+
+.float-stamina.critical .float-stamina-fill {
+  background: linear-gradient(90deg, #ef4444, #fb923c);
+}
+
+.float-ring {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+
+.float-ring svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ring-track {
+  fill: rgba(6, 11, 28, 0.28);
+  stroke: rgba(248, 250, 252, 0.35);
+  stroke-width: 7;
+}
+
+.ring-good {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.85);
+  stroke-width: 7;
+  stroke-linecap: butt;
+}
+
+.ring-perfect {
+  fill: none;
+  stroke: rgba(214, 254, 0, 0.95);
+  stroke-width: 9;
+  stroke-linecap: butt;
+}
+
+.ring-dot {
+  fill: #ffffff;
+  stroke: #05070c;
+  stroke-width: 2;
+}
+
+.float-ring-quality {
+  position: absolute;
+  left: 50%;
+  bottom: -12px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(5, 7, 12, 0.72);
+  color: #f8fafc;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.float-meter.timing-on .float-ring-quality {
+  opacity: 1;
+}
+
+.float-meter[data-quality='perfecto'] .float-ring-quality {
+  color: #d6fe00;
+}
+
+.float-meter[data-quality='temprano'] .float-ring-quality,
+.float-meter[data-quality='tarde'] .float-ring-quality {
+  color: #facc15;
+}
+
+.float-meter[data-quality='muy-temprano'] .float-ring-quality,
+.float-meter[data-quality='muy-tarde'] .float-ring-quality {
+  color: #ff6b6b;
+}
+
+.float-meter[data-quality='perfecto'].flash .float-ring {
+  animation: float-ring-pulse 220ms ease-out;
+}
+
+@keyframes float-ring-pulse {
+  0% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.float-ring-label {
+  max-width: 190px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f8fafc;
+  text-shadow: 0 1px 2px #000, 1px 1px 0 #000;
+  white-space: nowrap;
+}
+
 /* ==================== CALLOUT / BANNER ==================== */
 .hud-callout {
   position: absolute;

@@ -1,7 +1,27 @@
 import { COURT, ESTAMINA, SURFACES } from '../core/constants';
 import type { TennisMatch } from '../engine/partido';
 import { formatTennisPoints } from '../engine/partido';
-import type { CameraMode } from '../types/game';
+import type { CameraMode, TimingQuality } from '../types/game';
+
+type PantallaPunto = { x: number; y: number; visible: boolean } | null;
+
+interface DatosTimingFlotante {
+  cursor: number;
+  goodStart: number;
+  goodEnd: number;
+  perfectStart: number;
+  perfectEnd: number;
+  label: string;
+  quality: TimingQuality;
+}
+
+const CALIDADES_RING: Record<TimingQuality, { clase: string; texto: string }> = {
+  muy_temprano: { clase: 'muy-temprano', texto: 'MUY TEMPRANO' },
+  temprano: { clase: 'temprano', texto: 'TEMPRANO' },
+  perfecto: { clase: 'perfecto', texto: '¡PERFECTO!' },
+  tarde: { clase: 'tarde', texto: 'TARDE' },
+  muy_tarde: { clase: 'muy-tarde', texto: 'MUY TARDE' },
+};
 
 export interface HudCallbacks {
   onToggleCamera: () => void;
@@ -32,6 +52,19 @@ export class MatchHUD {
   private timingGood!: HTMLElement;
   private timingPerf!: HTMLElement;
   private timingCursor!: HTMLElement;
+  private floatWrap!: HTMLElement;
+  private floatRingGood!: SVGCircleElement;
+  private floatRingPerf!: SVGCircleElement;
+  private floatRingDot!: SVGCircleElement;
+  private floatRingLabel!: HTMLElement;
+  private floatRingQuality!: HTMLElement;
+  private floatStamFill!: HTMLElement;
+  private floatStamWrap!: HTMLElement;
+  private controlsHintEl!: HTMLElement;
+  private pauseBtn!: HTMLButtonElement;
+  private floatHoldTimer = 0;
+  private floatData: DatosTimingFlotante | null = null;
+  private lastGamepadMode = false;
   private calloutWrap!: HTMLElement;
   private calloutTitleEl!: HTMLElement;
   private calloutSubEl!: HTMLElement;
@@ -90,6 +123,22 @@ export class MatchHUD {
         </div>
       </div>
 
+      <div class="float-meter" data-ref="floatWrap">
+        <div class="float-stamina" data-ref="floatStamWrap"><div class="float-stamina-fill" data-ref="floatStamFill"></div></div>
+        <div class="float-ring">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="ring-track" cx="50" cy="50" r="39" pathLength="100"></circle>
+            <g transform="rotate(135 50 50)">
+              <circle class="ring-good" data-ref="floatRingGood" cx="50" cy="50" r="39" pathLength="100"></circle>
+              <circle class="ring-perfect" data-ref="floatRingPerf" cx="50" cy="50" r="39" pathLength="100"></circle>
+            </g>
+            <circle class="ring-dot" data-ref="floatRingDot" cx="50" cy="50" r="5"></circle>
+          </svg>
+          <div class="float-ring-quality" data-ref="floatRingQuality"></div>
+        </div>
+        <div class="float-ring-label" data-ref="floatRingLabel"></div>
+      </div>
+
       <div class="hud-bottom">
         <div class="hud-meters">
           <div class="meter-row">
@@ -104,17 +153,18 @@ export class MatchHUD {
           </div>
         </div>
 
-        <div class="hud-controls-hint">
+        <div class="hud-controls-hint" data-ref="controlsHint">
           <span><kbd>WASD</kbd> Mover</span>
           <span><kbd>SHIFT</kbd> Sprint</span>
-          <span><kbd>J</kbd>/<kbd>LMB</kbd> Plano</span>
-          <span><kbd>K</kbd>/<kbd>RMB</kbd> Topspin</span>
+          <span><kbd>J</kbd> Plano</span>
+          <span><kbd>K</kbd> Topspin</span>
           <span><kbd>S+K</kbd> Slice</span>
           <span><kbd>L</kbd> Globo</span>
           <span><kbd>S+L</kbd> Dejada</span>
-          <span><kbd>E</kbd> Dive</span>
-          <span><kbd>ESP</kbd> Especial</span>
+          <span><kbd>E</kbd> Estirada</span>
+          <span><kbd>ESPACIO</kbd> Especial</span>
           <span><kbd>Q</kbd> Orden/S&amp;V</span>
+          <span><kbd>C</kbd> Ojo de Halcón</span>
         </div>
       </div>
     `;
@@ -136,6 +186,16 @@ export class MatchHUD {
     this.timingGood = q('timingGood');
     this.timingPerf = q('timingPerf');
     this.timingCursor = q('timingCursor');
+    this.floatWrap = q('floatWrap');
+    this.floatRingGood = q('floatRingGood') as unknown as SVGCircleElement;
+    this.floatRingPerf = q('floatRingPerf') as unknown as SVGCircleElement;
+    this.floatRingDot = q('floatRingDot') as unknown as SVGCircleElement;
+    this.floatRingLabel = q('floatRingLabel');
+    this.floatRingQuality = q('floatRingQuality');
+    this.floatStamFill = q('floatStamFill');
+    this.floatStamWrap = q('floatStamWrap');
+    this.controlsHintEl = q('controlsHint');
+    this.pauseBtn = q('pauseBtn');
     this.calloutWrap = q('callout');
     this.calloutTitleEl = q('calloutTitle');
     this.calloutSubEl = q('calloutSub');
@@ -174,13 +234,54 @@ export class MatchHUD {
     this.calloutTimer = duration;
   }
 
+  private actualizarGuiaMando(conectado: boolean): void {
+    if (conectado === this.lastGamepadMode) return;
+    this.lastGamepadMode = conectado;
+    if (conectado) {
+      this.controlsHintEl.innerHTML = `
+        <span><kbd>STICK</kbd> Mover</span>
+        <span><kbd>RT/LT</kbd> Sprint</span>
+        <span><kbd>A</kbd> Plano/Smash</span>
+        <span><kbd>B</kbd> Topspin</span>
+        <span><kbd>↓+B</kbd> Slice</span>
+        <span><kbd>Y</kbd> Globo</span>
+        <span><kbd>↓+Y</kbd> Dejada</span>
+        <span><kbd>RB</kbd> Estirada</span>
+        <span><kbd>LB</kbd> Especial</span>
+        <span><kbd>SELECT</kbd> Orden/S&amp;V</span>
+        <span><kbd>D-PAD →</kbd> Halcón</span>
+      `;
+    } else {
+      this.controlsHintEl.innerHTML = `
+        <span><kbd>WASD</kbd> Mover</span>
+        <span><kbd>SHIFT</kbd> Sprint</span>
+        <span><kbd>J</kbd> Plano</span>
+        <span><kbd>K</kbd> Topspin</span>
+        <span><kbd>S+K</kbd> Slice</span>
+        <span><kbd>L</kbd> Globo</span>
+        <span><kbd>S+L</kbd> Dejada</span>
+        <span><kbd>E</kbd> Estirada</span>
+        <span><kbd>ESPACIO</kbd> Especial</span>
+        <span><kbd>Q</kbd> Orden/S&amp;V</span>
+        <span><kbd>C</kbd> Ojo de Halcón</span>
+      `;
+    }
+  }
+
   update(
     match: TennisMatch,
     dt: number,
-    opts: { muted: boolean; camera: CameraMode },
+    opts: {
+      muted: boolean;
+      camera: CameraMode;
+      gamepadConnected?: boolean;
+      humanScreen?: PantallaPunto;
+    },
   ): void {
     if (!this.built) return;
     this.calloutTimer = Math.max(0, this.calloutTimer - dt);
+    const gamepad = Boolean(opts.gamepadConnected);
+    this.actualizarGuiaMando(gamepad);
 
     const surfName = SURFACES[match.config.surface].shortName;
     const tourTitle = match.config.tournamentName
@@ -242,8 +343,10 @@ export class MatchHUD {
       broadcast: 'TV',
       low: 'Baja',
     };
-    this.camBtn.textContent = `V · ${camLabel[opts.camera]}`;
+    this.chalBtn.textContent = `${gamepad ? 'A' : 'C'} · Retar`;
+    this.camBtn.textContent = `${gamepad ? 'L3' : 'V'} · ${camLabel[opts.camera]}`;
     this.muteBtn.textContent = opts.muted ? 'M · Silencio' : 'M · Audio';
+    this.pauseBtn.textContent = gamepad ? 'START · Pausa' : 'ESC · Pausa';
 
     if (human) {
       const stam = Math.round(human.stamina);
@@ -257,9 +360,9 @@ export class MatchHUD {
       this.conTxt.textContent = con >= COURT.SPECIAL_COST ? 'LISTO' : `${con}%`;
     }
 
-    // Timing meter
+    // Timing meter (barra clásica oculta; el medidor visible es el anillo sobre la cabeza)
     const tm = match.timingHud;
-    this.timingWrap.classList.toggle('visible', tm.visible);
+    this.timingWrap.classList.toggle('visible', false);
     if (tm.visible) {
       this.timingLabel.textContent = tm.label;
       this.timingGood.style.left = `${tm.goodStart * 100}%`;
@@ -267,6 +370,55 @@ export class MatchHUD {
       this.timingPerf.style.left = `${tm.perfectStart * 100}%`;
       this.timingPerf.style.width = `${(tm.perfectEnd - tm.perfectStart) * 100}%`;
       this.timingCursor.style.left = `${tm.cursor * 100}%`;
+      this.floatData = {
+        cursor: tm.cursor,
+        goodStart: tm.goodStart,
+        goodEnd: tm.goodEnd,
+        perfectStart: tm.perfectStart,
+        perfectEnd: tm.perfectEnd,
+        label: tm.label,
+        quality: tm.quality,
+      };
+      this.floatHoldTimer = 0.32;
+    } else {
+      this.floatHoldTimer = Math.max(0, this.floatHoldTimer - dt);
+    }
+
+    // Medidor flotante transparente sobre la cabeza del jugador
+    const anclaje = opts.humanScreen;
+    const mostrarFlotante = Boolean(anclaje?.visible) && (tm.visible || this.floatHoldTimer > 0);
+    this.floatWrap.classList.toggle('visible', mostrarFlotante && Boolean(this.floatData));
+    this.floatWrap.classList.toggle('timing-on', tm.visible);
+    if (anclaje) {
+      this.floatWrap.style.left = `${Math.round(anclaje.x)}px`;
+      this.floatWrap.style.top = `${Math.round(anclaje.y)}px`;
+    }
+    if (this.floatData) {
+      const d = this.floatData;
+      const goodLen = Math.max(0, d.goodEnd - d.goodStart);
+      const perfLen = Math.max(0, d.perfectEnd - d.perfectStart);
+      this.floatRingGood.setAttribute('stroke-dasharray', `${goodLen * 100} ${100 - goodLen * 100}`);
+      this.floatRingGood.setAttribute('stroke-dashoffset', `${-d.goodStart * 100}`);
+      this.floatRingPerf.setAttribute('stroke-dasharray', `${perfLen * 100} ${100 - perfLen * 100}`);
+      this.floatRingPerf.setAttribute('stroke-dashoffset', `${-d.perfectStart * 100}`);
+      const angulo = ((135 + d.cursor * 270) * Math.PI) / 180;
+      this.floatRingDot.setAttribute('cx', String(50 + Math.cos(angulo) * 39));
+      this.floatRingDot.setAttribute('cy', String(50 + Math.sin(angulo) * 39));
+      this.floatRingLabel.textContent = d.label;
+      const qInfo = CALIDADES_RING[d.quality] ?? CALIDADES_RING.perfecto;
+      const esperandoLanzamiento = d.label.includes('LANZAR');
+      this.floatRingQuality.textContent = esperandoLanzamiento ? 'LISTO' : qInfo.texto;
+      this.floatWrap.dataset.quality = esperandoLanzamiento ? 'perfecto' : qInfo.clase;
+      this.floatWrap.classList.toggle(
+        'flash',
+        tm.visible && d.quality === 'perfecto' && !esperandoLanzamiento,
+      );
+    }
+    if (human) {
+      const stamPct = Math.max(0, Math.min(100, human.stamina));
+      this.floatStamFill.style.width = `${stamPct}%`;
+      this.floatStamWrap.classList.toggle('low', stamPct < ESTAMINA.UMBRAL_BAJO);
+      this.floatStamWrap.classList.toggle('critical', stamPct < ESTAMINA.UMBRAL_CRITICO);
     }
 
     // Callout

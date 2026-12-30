@@ -37,6 +37,7 @@ import {
   aplicarSnapshotPartido,
   crearRngSemilla,
   crearSnapshotPartido,
+  espejarSnapshotPartido,
   sinBordesEntrada,
 } from './engine/sincronizacion';
 import { Renderer3D } from './render/renderer3d';
@@ -159,6 +160,10 @@ class ArcadeTennisApp {
   private mpFinalizarInvitadoPendiente = false;
   private mpLimpiandoRed = false;
   private mpSolicitudChallengeInvitado = false;
+  private menuPadX = 0;
+  private menuPadY = 0;
+  private menuPadConfirm = false;
+  private ultimoHoverUi = 0;
 
   constructor() {
     this.renderer = new Renderer3D(this.viewportEl, this.fallbackCanvas, 'dura');
@@ -205,6 +210,7 @@ class ArcadeTennisApp {
         nombreLocal: this.career?.playerName ?? '',
         superficie: 'dura',
         formatoId: 'pro',
+        modo: 'singles',
         codigoInvitacion: '',
         codigoRespuesta: '',
         listoLocal: false,
@@ -499,6 +505,39 @@ class ArcadeTennisApp {
     window.addEventListener('keydown', unlock);
 
     window.addEventListener('resize', () => this.renderer.resize());
+    // Navegación de menús con teclado (flechas) y sonido hover/click.
+    window.addEventListener('keydown', (e) => {
+      if (this.activeMatch) return;
+      const objetivo = e.target;
+      if (
+        objetivo instanceof HTMLInputElement ||
+        objetivo instanceof HTMLSelectElement ||
+        objetivo instanceof HTMLTextAreaElement ||
+        (objetivo instanceof HTMLElement && objetivo.isContentEditable)
+      ) {
+        return;
+      }
+      const teclas = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'];
+      if (!teclas.includes(e.key)) return;
+      const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+      if (this.moverFocoMenu(dir)) e.preventDefault();
+    });
+    this.uiRoot.addEventListener('pointerover', (e) => {
+      const objetivo = e.target;
+      if (!(objetivo instanceof Element)) return;
+      if (!objetivo.closest('button, .card.clickable, [data-nav]')) return;
+      const ahora = performance.now();
+      if (ahora - this.ultimoHoverUi < 70) return;
+      this.ultimoHoverUi = ahora;
+      this.audio.playUiClick('hover');
+    });
+    this.uiRoot.addEventListener('click', (e) => {
+      const objetivo = e.target;
+      if (!(objetivo instanceof Element)) return;
+      if (objetivo.closest('button, .card.clickable, [data-nav]')) {
+        this.audio.playUiClick('click');
+      }
+    });
     this.navigate('principal');
 
     this.lastTs = performance.now();
@@ -522,7 +561,95 @@ class ArcadeTennisApp {
   }
 
   private renderUI(): void {
+    const activoAntes = document.activeElement;
+    const refActivo =
+      activoAntes instanceof HTMLElement && this.uiRoot.contains(activoAntes)
+        ? activoAntes.dataset.ref
+        : undefined;
+    const seleccionInicio = activoAntes instanceof HTMLInputElement ? activoAntes.selectionStart : null;
+    const seleccionFin = activoAntes instanceof HTMLInputElement ? activoAntes.selectionEnd : null;
+
     this.screens.render(this.uiState, this.actions);
+
+    if (refActivo) {
+      const restaurado = this.uiRoot.querySelector<HTMLElement>(`[data-ref="${refActivo}"]`);
+      if (restaurado) {
+        restaurado.focus({ preventScroll: true });
+        if (restaurado instanceof HTMLInputElement) {
+          const fin = seleccionFin ?? restaurado.value.length;
+          try {
+            restaurado.setSelectionRange(seleccionInicio ?? fin, fin);
+          } catch {
+            // Algunos tipos de input (number, etc.) no soportan setSelectionRange.
+          }
+        }
+        return;
+      }
+    }
+    if (!this.activeMatch && this.uiState.screen !== 'resultado') {
+      const activo = document.activeElement;
+      if (!activo || activo === document.body || !this.uiRoot.contains(activo)) {
+        this.enfocarPrimeroMenu();
+      }
+    }
+  }
+
+  private elementosMenu(): HTMLElement[] {
+    return Array.from(
+      this.uiRoot.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), .card.clickable, [data-nav]:not(:disabled)',
+      ),
+    ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null);
+  }
+
+  private enfocarPrimeroMenu(): void {
+    const els = this.elementosMenu();
+    els[0]?.focus({ preventScroll: true });
+  }
+
+  private moverFocoMenu(dir: number): boolean {
+    const els = this.elementosMenu();
+    if (els.length === 0) return false;
+    const actual = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let idx = actual ? els.indexOf(actual) : -1;
+    if (idx < 0) idx = dir > 0 ? 0 : els.length - 1;
+    else idx = (idx + dir + els.length) % els.length;
+    els[idx]?.focus({ preventScroll: true });
+    this.audio.playUiClick('hover');
+    return true;
+  }
+
+  private navegarMenuConMando(padInput: GameInputState): void {
+    if (!padInput.gamepadConnected || this.activeMatch) return;
+    const objetivo = document.activeElement;
+    if (
+      objetivo instanceof HTMLInputElement ||
+      objetivo instanceof HTMLSelectElement ||
+      objetivo instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
+    const axisY = Math.abs(padInput.moveY) > 0.55 ? Math.sign(padInput.moveY) : 0;
+    const axisX = Math.abs(padInput.moveX) > 0.55 ? Math.sign(padInput.moveX) : 0;
+    if (axisY !== this.menuPadY) {
+      if (axisY !== 0) this.moverFocoMenu(axisY);
+      this.menuPadY = axisY;
+    }
+    if (axisX !== this.menuPadX) {
+      if (axisX !== 0) this.moverFocoMenu(axisX);
+      this.menuPadX = axisX;
+    }
+    const confirmar = Boolean(padInput.anyConfirmPressed);
+    if (confirmar && !this.menuPadConfirm) {
+      const els = this.elementosMenu();
+      const activo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (activo && els.includes(activo)) {
+        activo.click();
+      } else if (els[0]) {
+        els[0].focus({ preventScroll: true });
+      }
+    }
+    this.menuPadConfirm = confirmar;
   }
 
   private startQuickMatch(): void {
@@ -724,7 +851,9 @@ class ArcadeTennisApp {
     this.navigate('multijugador_unir');
   }
 
-  private configurarSalaMp(patch: Partial<Pick<MultiplayerUIState, 'superficie' | 'formatoId'>>): void {
+  private configurarSalaMp(
+    patch: Partial<Pick<MultiplayerUIState, 'superficie' | 'formatoId' | 'modo'>>,
+  ): void {
     const estado = this.uiState.red.estado;
     if (estado !== 'desconectado' && estado !== 'error') {
       this.limpiarRedYEstadoMp();
@@ -743,6 +872,7 @@ class ArcadeTennisApp {
     this.mpSala = {
       superficie: d.superficie,
       formatoId: d.formatoId,
+      modo: d.modo,
       nombreHost,
       nombreInvitado: 'INVITADO',
     };
@@ -849,6 +979,7 @@ class ArcadeTennisApp {
     const sala: ConfigSalaP2P = {
       superficie: d.superficie,
       formatoId: d.formatoId,
+      modo: d.modo,
       nombreHost: d.nombreLocal.trim() || this.mpSala.nombreHost || 'HOST',
       nombreInvitado: d.rivalNombre.trim() || this.mpSala.nombreInvitado || 'INVITADO',
     };
@@ -865,24 +996,28 @@ class ArcadeTennisApp {
     rol: RolRed,
     semilla: number,
   ): MatchConfig {
+    const modo = sala.modo ?? 'singles';
     const cfg = getQuickMatchConfig({
       career: null,
       opponentPresetId: 'preset_marco',
       surface: sala.superficie,
       difficulty: 'pro',
       formatId: sala.formatoId,
-      mode: 'singles',
+      mode: modo,
     });
     const nombreHost = sala.nombreHost.trim() || 'HOST';
     const nombreInvitado = sala.nombreInvitado.trim() || 'INVITADO';
     cfg.context = 'multijugador';
-    cfg.tournamentName = `P2P · ${nombreHost} vs ${nombreInvitado}`;
-    cfg.roundName = 'Multijugador P2P';
+    cfg.tournamentName =
+      modo === 'doubles'
+        ? `P2P DOBLES · ${nombreHost} vs ${nombreInvitado}`
+        : `P2P · ${nombreHost} vs ${nombreInvitado}`;
+    cfg.roundName = modo === 'doubles' ? 'Multijugador P2P · Dobles 2v2' : 'Multijugador P2P';
     cfg.matchSeed = semilla;
 
     const statsBase = { pot: 0.78, pre: 0.78, saq: 0.76, vel: 0.78, res: 0.8 };
-    const host = cfg.actors.find((a) => a.team === 0);
-    const invitado = cfg.actors.find((a) => a.team === 1);
+    const host = cfg.actors.find((a) => a.team === 0 && a.doublesSide === 'deuce');
+    const invitado = cfg.actors.find((a) => a.team === 1 && a.doublesSide === 'deuce');
     if (host) {
       host.id = 'host';
       host.name = nombreHost;
@@ -915,6 +1050,36 @@ class ArcadeTennisApp {
       invitado.stats = { ...statsBase };
       invitado.rank = undefined;
     }
+    if (modo === 'doubles') {
+      const parejaHost = cfg.actors.find((a) => a.team === 0 && a.doublesSide === 'ad');
+      const parejaInvitado = cfg.actors.find((a) => a.team === 1 && a.doublesSide === 'ad');
+      if (parejaHost) {
+        parejaHost.id = 'partner_host';
+        parejaHost.name = parejaHost.name || 'COMPAÑERO HOST';
+        parejaHost.country = 'HST';
+        parejaHost.team = 0;
+        parejaHost.controller = 'ai';
+        parejaHost.doublesSide = 'ad';
+        parejaHost.favSurface = sala.superficie;
+        parejaHost.shirt = '#a3e635';
+        parejaHost.shorts = '#0f172a';
+        parejaHost.stats = { ...statsBase };
+        parejaHost.rank = undefined;
+      }
+      if (parejaInvitado) {
+        parejaInvitado.id = 'partner_invitado';
+        parejaInvitado.name = parejaInvitado.name || 'COMPAÑERO RIVAL';
+        parejaInvitado.country = 'RIV';
+        parejaInvitado.team = 1;
+        parejaInvitado.controller = 'ai';
+        parejaInvitado.doublesSide = 'ad';
+        parejaInvitado.favSurface = sala.superficie;
+        parejaInvitado.shirt = '#0ea5e9';
+        parejaInvitado.shorts = '#0f172a';
+        parejaInvitado.stats = { ...statsBase };
+        parejaInvitado.rank = undefined;
+      }
+    }
     return cfg;
   }
 
@@ -924,6 +1089,7 @@ class ArcadeTennisApp {
     this.mpSala = { ...sala };
     this.uiState.multijugador.superficie = sala.superficie;
     this.uiState.multijugador.formatoId = sala.formatoId;
+    this.uiState.multijugador.modo = sala.modo ?? 'singles';
     this.uiState.multijugador.listoLocal = false;
     this.uiState.multijugador.listoRival = false;
     this.uiState.multijugador.rivalNombre = rol === 'host' ? sala.nombreInvitado : sala.nombreHost;
@@ -1058,12 +1224,14 @@ class ArcadeTennisApp {
           this.mpSala = {
             superficie: mensaje.superficie,
             formatoId: mensaje.formatoId,
+            modo: mensaje.modo ?? 'singles',
             nombreHost: mensaje.nombreHost.trim() || 'HOST',
             nombreInvitado:
               mensaje.nombreInvitado.trim() || this.uiState.multijugador.nombreLocal.trim() || 'INVITADO',
           };
           this.uiState.multijugador.superficie = this.mpSala.superficie;
           this.uiState.multijugador.formatoId = this.mpSala.formatoId;
+          this.uiState.multijugador.modo = this.mpSala.modo ?? 'singles';
           this.uiState.multijugador.rivalNombre = this.mpSala.nombreHost;
           if (this.uiState.screen === 'multijugador_lobby' && this.pantallaMpVisible()) {
             this.renderUI();
@@ -1080,9 +1248,10 @@ class ArcadeTennisApp {
       }
       case 'iniciar_partido': {
         if (this.uiState.red.rol === 'invitado') {
-          this.mpSala = { ...mensaje.sala };
+          this.mpSala = { ...mensaje.sala, modo: mensaje.sala.modo ?? 'singles' };
           this.uiState.multijugador.superficie = mensaje.sala.superficie;
           this.uiState.multijugador.formatoId = mensaje.sala.formatoId;
+          this.uiState.multijugador.modo = mensaje.sala.modo ?? 'singles';
           this.uiState.multijugador.rivalNombre = mensaje.sala.nombreHost;
           this.iniciarPartidoMultijugador(mensaje.sala, mensaje.semilla, 'invitado');
         }
@@ -1136,16 +1305,18 @@ class ArcadeTennisApp {
     ) {
       return;
     }
-    this.mpSnapshotPrevio = this.mpSnapshotActual ?? mensaje.estado;
-    this.mpSnapshotActual = mensaje.estado;
+    // El Invitado ve la pista girada 180° respecto al Host para tener su propio POV.
+    const estadoInvitado = espejarSnapshotPartido(mensaje.estado);
+    this.mpSnapshotPrevio = this.mpSnapshotActual ?? estadoInvitado;
+    this.mpSnapshotActual = estadoInvitado;
     this.mpTiempoSnapshotActual = performance.now();
-    if (mensaje.estado.eventos.length > 0) {
-      const eventos: EventoRed[] = mensaje.estado.eventos.map((ev) =>
+    if (estadoInvitado.eventos.length > 0) {
+      const eventos: EventoRed[] = estadoInvitado.eventos.map((ev) =>
         typeof ev.won === 'boolean' ? { ...ev, won: !ev.won } : ev,
       );
       this.procesarEventosMatch(eventos, false);
     }
-    if (mensaje.estado.fase === 'match_over') {
+    if (estadoInvitado.fase === 'match_over') {
       this.mpFinalizarInvitadoPendiente = true;
     }
   }
@@ -1173,6 +1344,9 @@ class ArcadeTennisApp {
     this.mpSecuenciaEnvioInput += 1;
     const input: GameInputState = {
       ...padInput,
+      // La vista del Invitado está girada 180°: su derecha/arriba es -x/-y en el mundo del Host.
+      moveX: -padInput.moveX,
+      moveY: -padInput.moveY,
       challengePressed: padInput.challengePressed || this.mpSolicitudChallengeInvitado,
     };
     this.mpSolicitudChallengeInvitado = false;
@@ -1256,6 +1430,7 @@ class ArcadeTennisApp {
     if (padInput.mutePressed) this.toggleMute();
     if (padInput.cameraPressed) this.cycleCamera();
     if (padInput.pausePressed && this.activeMatch) this.togglePause();
+    if (!this.activeMatch) this.navegarMenuConMando(padInput);
 
     if (this.activeMatch) {
       const esMultijugador = this.activeMatchConfig?.context === 'multijugador';
@@ -1298,11 +1473,18 @@ class ArcadeTennisApp {
         }
       }
       if (this.activeMatch) {
-        this.hud.update(this.activeMatch, dt, {
+        const partidoActual = this.activeMatch;
+        this.renderer.render(partidoActual, dt, false);
+        const humano = partidoActual.getHumanActor() ?? partidoActual.actors[0];
+        const humanScreen = humano
+          ? this.renderer.projectToScreen(humano.x, 2.55, humano.y)
+          : null;
+        this.hud.update(partidoActual, dt, {
           muted: this.settings.muted,
           camera: this.settings.camera,
+          gamepadConnected: padInput.gamepadConnected,
+          humanScreen,
         });
-        this.renderer.render(this.activeMatch, dt, false);
       } else {
         this.renderer.render(this.demoMatch, dt, true);
       }

@@ -65,8 +65,8 @@ export const RankingEntrySchema = z.object({
   pelo: z.string().default('#2c1d13'),
   piel: z.string().default('#d9a77e'),
   stats: StatsSchema.default({ pot: 0.6, pre: 0.6, saq: 0.6, vel: 0.6, res: 0.6 }),
-  rank: finiteNum(100, 1, 100),
-  prevRank: finiteNum(100, 1, 100),
+  rank: finiteNum(250, 1, 250),
+  prevRank: finiteNum(250, 1, 250),
   points: finiteNum(0, 0, 50000),
   pointLedger: z.array(PointLedgerEntrySchema).default([]),
 });

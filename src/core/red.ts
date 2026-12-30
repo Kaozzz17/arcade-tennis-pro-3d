@@ -53,12 +53,12 @@ export interface OpcionesRed {
   iceServers?: RTCIceServer[];
   iceTimeoutMs?: number;
   intervaloPingMs?: number;
+  conexionTimeoutMs?: number;
 }
 
 /* ==================== CODIFICACIÓN BASE64URL ==================== */
 
-function codificarBase64Url(texto: string): string {
-  const bytes = new TextEncoder().encode(texto);
+function codificarBytesBase64Url(bytes: Uint8Array): string {
   let binario = '';
   for (let i = 0; i < bytes.length; i += 1) {
     binario += String.fromCharCode(bytes[i] ?? 0);
@@ -66,7 +66,7 @@ function codificarBase64Url(texto: string): string {
   return btoa(binario).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-function decodificarBase64Url(codigo: string): string {
+function decodificarBase64UrlBytes(codigo: string): Uint8Array {
   let base64 = codigo.replace(/-/g, '+').replace(/_/g, '/');
   while (base64.length % 4 !== 0) base64 += '=';
   const binario = atob(base64);
@@ -74,11 +74,114 @@ function decodificarBase64Url(codigo: string): string {
   for (let i = 0; i < binario.length; i += 1) {
     bytes[i] = binario.charCodeAt(i);
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
+}
+
+/* ==================== COMPRESIÓN COMPACTA DE SDP ==================== */
+
+const MAGIA_CODIGO_COMPACTO = 0x01;
+const ESCAPE_SDP = 0xff;
+
+/** Diccionario de fragmentos SDP frecuentes (se sustituyen por 1 byte 0x80..0xfe). */
+const TOKENS_SDP: readonly string[] = [
+  'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n',
+  'a=fingerprint:sha-256 ',
+  'a=max-message-size:262144\r\n',
+  'a=ice-options:trickle\r\n',
+  'a=group:BUNDLE 0\r\n',
+  'a=end-of-candidates\r\n',
+  'a=extmap-allow-mixed\r\n',
+  'a=sctp-port:5000\r\n',
+  'a=setup:actpass\r\n',
+  'a=setup:active\r\n',
+  'o=- ',
+  ' 2 IN IP4 127.0.0.1\r\n',
+  'c=IN IP4 0.0.0.0\r\n',
+  'a=rtcp-mux\r\n',
+  'a=ice-ufrag:',
+  'a=ice-pwd:',
+  'a=candidate:',
+  'a=sendrecv\r\n',
+  'a=mid:0\r\n',
+  ' generation 0',
+  ' network-cost ',
+  ' raddr 0.0.0.0',
+  ' typ host',
+  ' typ srflx',
+  ' typ prflx',
+  ' rport 0',
+  ' ufrag ',
+  's=-\r\n',
+  't=0 0\r\n',
+  'v=0\r\n',
+  ' udp ',
+  ' tcp ',
+  ' foundation ',
+  ' priority ',
+  ' component-id 1',
+  'a=',
+  '\r\n',
+];
+const TOKENS_SDP_BYTES = TOKENS_SDP.map((t) => new TextEncoder().encode(t)).sort(
+  (a, b) => b.length - a.length,
+);
+
+function comprimirSdp(sdp: string): Uint8Array {
+  const src = new TextEncoder().encode(sdp);
+  const out: number[] = [];
+  let i = 0;
+  while (i < src.length) {
+    let encontrado = false;
+    for (let t = 0; t < TOKENS_SDP_BYTES.length; t += 1) {
+      const token = TOKENS_SDP_BYTES[t]!;
+      if (i + token.length > src.length) continue;
+      let igual = true;
+      for (let k = 0; k < token.length; k += 1) {
+        if (src[i + k] !== token[k]) {
+          igual = false;
+          break;
+        }
+      }
+      if (igual) {
+        out.push(0x80 + t);
+        i += token.length;
+        encontrado = true;
+        break;
+      }
+    }
+    if (encontrado) continue;
+    const byte = src[i] ?? 0;
+    if (byte >= 0x80) {
+      out.push(ESCAPE_SDP, byte);
+    } else {
+      out.push(byte);
+    }
+    i += 1;
+  }
+  return Uint8Array.from(out);
+}
+
+function descomprimirSdp(bytes: Uint8Array): string {
+  let resultado = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    const byte = bytes[i] ?? 0;
+    if (byte === ESCAPE_SDP) {
+      i += 1;
+      resultado += String.fromCharCode(bytes[i] ?? 0);
+    } else if (byte >= 0x80) {
+      const token = TOKENS_SDP_BYTES[byte - 0x80];
+      if (!token) throw new ErrorRed('codigo_invalido', 'El código de sala está corrupto o incompleto.');
+      resultado += new TextDecoder().decode(token);
+    } else {
+      resultado += String.fromCharCode(byte);
+    }
+  }
+  return resultado;
 }
 
 /**
  * Convierte una oferta o respuesta SDP en un código base64url compacto y seguro para pegar.
+ * Formato nuevo: [0x01][tipo o/a][SDP comprimido con diccionario] en base64url.
  */
 export function codificarCodigoSala(descripcion: DescripcionSala): string {
   if (
@@ -89,32 +192,53 @@ export function codificarCodigoSala(descripcion: DescripcionSala): string {
   ) {
     throw new ErrorRed('codigo_invalido', 'La descripción de la sala no es válida.');
   }
-  const paquete = JSON.stringify({
-    v: 1,
-    t: descripcion.tipo === 'offer' ? 'o' : 'a',
-    s: descripcion.sdp,
-  });
-  return codificarBase64Url(paquete);
+  const comprimido = comprimirSdp(descripcion.sdp);
+  const paquete = new Uint8Array(2 + comprimido.length);
+  paquete[0] = MAGIA_CODIGO_COMPACTO;
+  paquete[1] = descripcion.tipo === 'offer' ? 0x6f : 0x61;
+  paquete.set(comprimido, 2);
+  return codificarBytesBase64Url(paquete);
 }
 
-/**
- * Decodifica y valida un código de invitación o respuesta generado por esta capa.
- */
-export function decodificarCodigoSala(codigo: string): DescripcionSala {
-  if (typeof codigo !== 'string') {
-    throw new ErrorRed('codigo_invalido', 'El código de sala no es válido.');
-  }
-  const limpio = codigo.trim().replace(/\s+/g, '');
-  if (!limpio) {
-    throw new ErrorRed('codigo_vacio', 'El código de sala está vacío.');
-  }
+/** Prefijo base64url de `{"v":1,"t":"` (paquete generado por `codificarCodigoSala`). */
+const PREFIJO_PAQUETE_SALA = 'eyJ2IjoxLCJ0Ijoi';
+
+function decodificarCompacto(codigo: string): DescripcionSala {
+  const limpio = codigo.replace(/=+$/, '');
   if (!/^[A-Za-z0-9_-]+$/.test(limpio)) {
     throw new ErrorRed('codigo_invalido', 'El código contiene caracteres no permitidos.');
   }
 
+  let bytes: Uint8Array;
+  try {
+    bytes = decodificarBase64UrlBytes(limpio);
+  } catch {
+    throw new ErrorRed('codigo_invalido', 'El código de sala está corrupto o incompleto.');
+  }
+
+  // Formato compacto nuevo: [0x01][o|a][SDP comprimido]
+  if (bytes.length >= 2 && bytes[0] === MAGIA_CODIGO_COMPACTO) {
+    const tipoByte = bytes[1];
+    if (tipoByte !== 0x6f && tipoByte !== 0x61) {
+      throw new ErrorRed('codigo_invalido', 'El tipo de descripción SDP no es válido.');
+    }
+    let sdp: string;
+    try {
+      sdp = descomprimirSdp(bytes.subarray(2));
+    } catch (error) {
+      if (error instanceof ErrorRed) throw error;
+      throw new ErrorRed('codigo_invalido', 'El código de sala está corrupto o incompleto.');
+    }
+    if (!sdp.trim()) {
+      throw new ErrorRed('codigo_invalido', 'La descripción SDP del código está vacía.');
+    }
+    return { tipo: tipoByte === 0x6f ? 'offer' : 'answer', sdp };
+  }
+
+  // Formato legacy: JSON `{v,t,s}` codificado en base64url.
   let texto: string;
   try {
-    texto = decodificarBase64Url(limpio);
+    texto = new TextDecoder().decode(bytes);
   } catch {
     throw new ErrorRed('codigo_invalido', 'El código de sala está corrupto o incompleto.');
   }
@@ -142,10 +266,90 @@ export function decodificarCodigoSala(codigo: string): DescripcionSala {
   };
 }
 
+/**
+ * Extrae posibles códigos cuando el usuario pega un mensaje de chat que envuelve el código
+ * con texto, comillas, fences o saltos de línea. Devuelve candidatos de mayor a menor longitud.
+ */
+function extraerCandidatosCodigo(texto: string): string[] {
+  const candidatos: string[] = [];
+  if (texto.length > 20000) return candidatos;
+  const runs = (texto.match(/[A-Za-z0-9_-]{16,}/g) ?? [])
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 24);
+  let total = 0;
+  for (const run of runs) {
+    const inicios = new Set<number>([0]);
+    let desde = 0;
+    while (desde < run.length) {
+      const idx = run.indexOf(PREFIJO_PAQUETE_SALA, desde);
+      if (idx < 0) break;
+      inicios.add(idx);
+      desde = idx + 1;
+    }
+    for (let i = 0; i < run.length - 1; i += 1) {
+      if (run[i] === 'A' && run[i + 1] === 'W') inicios.add(i);
+    }
+    for (const inicio of Array.from(inicios).sort((a, b) => a - b)) {
+      const secuencia = run.slice(inicio);
+      if (secuencia.length < 16) continue;
+      const recortesMaximos = Math.min(secuencia.length - 16, 512);
+      for (let recorte = 0; recorte <= recortesMaximos; recorte += 1) {
+        candidatos.push(secuencia.slice(0, secuencia.length - recorte));
+        total += 1;
+        if (total >= 2400) return candidatos;
+      }
+    }
+  }
+  return candidatos;
+}
+
+/**
+ * Decodifica y valida un código de invitación o respuesta generado por esta capa.
+ * Tolera códigos copiados desde chats: espacios, saltos de línea, comillas, fences,
+ * caracteres invisibles y texto alrededor del código.
+ */
+export function decodificarCodigoSala(codigo: string): DescripcionSala {
+  if (typeof codigo !== 'string') {
+    throw new ErrorRed('codigo_invalido', 'El código de sala no es válido.');
+  }
+  let limpio = codigo.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  limpio = limpio.replace(/^```[A-Za-z0-9_-]*\s*/, '').replace(/```\s*$/, '').trim();
+  for (let i = 0; i < 2; i += 1) {
+    if (
+      limpio.length >= 2 &&
+      ((limpio.startsWith('"') && limpio.endsWith('"')) ||
+        (limpio.startsWith("'") && limpio.endsWith("'")))
+    ) {
+      limpio = limpio.slice(1, -1).trim();
+    }
+  }
+  const compacto = limpio.replace(/\s+/g, '');
+  if (!compacto) {
+    throw new ErrorRed('codigo_vacio', 'El código de sala está vacío.');
+  }
+  if (/^[A-Za-z0-9_-]+$/.test(compacto)) {
+    return decodificarCompacto(compacto);
+  }
+  for (const candidato of extraerCandidatosCodigo(compacto)) {
+    try {
+      return decodificarCompacto(candidato);
+    } catch {
+      // Sigue recortando el final hasta encontrar el código completo.
+    }
+  }
+  throw new ErrorRed('codigo_invalido', 'El código contiene caracteres no permitidos.');
+}
+
 /* ==================== VALIDACIÓN DEL PROTOCOLO ==================== */
 
 const SUPERFICIES_VALIDAS: readonly SurfaceId[] = ['dura', 'tierra', 'hierba'];
-const FORMATOS_VALIDOS: readonly MatchFormatId[] = ['rapido', 'pro', 'set', 'partido'];
+const FORMATOS_VALIDOS: readonly MatchFormatId[] = [
+  'rapido',
+  'pro',
+  'set',
+  'partido',
+  'cinco_sets',
+];
 const GOLPES_VALIDOS: readonly ShotType[] = [
   'flat',
   'topspin',
@@ -245,7 +449,8 @@ function esConfigSala(valor: unknown): valor is ConfigSalaP2P {
     esSuperficie(valor.superficie) &&
     esFormatoId(valor.formatoId) &&
     typeof valor.nombreHost === 'string' &&
-    typeof valor.nombreInvitado === 'string'
+    typeof valor.nombreInvitado === 'string' &&
+    (valor.modo === undefined || valor.modo === 'singles' || valor.modo === 'doubles')
   );
 }
 
@@ -449,10 +654,12 @@ export class ClienteRedP2P {
   private readonly iceServers: RTCIceServer[];
   private readonly iceTimeoutMs: number;
   private readonly intervaloPingMs: number;
+  private readonly conexionTimeoutMs: number;
 
   private pc: RTCPeerConnection | null = null;
   private canal: RTCDataChannel | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private conexionTimer: ReturnType<typeof setTimeout> | null = null;
   private cerrandoLocal = false;
   private sesionId = 0;
   private nombreLocal = '';
@@ -473,6 +680,7 @@ export class ClienteRedP2P {
     this.iceServers = opciones.iceServers ?? ICE_SERVERS_POR_DEFECTO;
     this.iceTimeoutMs = opciones.iceTimeoutMs ?? 3500;
     this.intervaloPingMs = opciones.intervaloPingMs ?? 1500;
+    this.conexionTimeoutMs = opciones.conexionTimeoutMs ?? 15000;
   }
 
   obtenerEstado(): EstadoRedP2P {
@@ -492,7 +700,7 @@ export class ClienteRedP2P {
     if (typeof RTCPeerConnection === 'undefined') {
       throw new ErrorRed(
         'sin_webrtc',
-        'Este navegador no soporta WebRTC nativo (RTCPeerConnection).',
+        'Este navegador no permite WebRTC (RTCPeerConnection). Ábrelo en HTTPS o localhost con un navegador actualizado.',
       );
     }
 
@@ -510,14 +718,20 @@ export class ClienteRedP2P {
     pc.onconnectionstatechange = () => {
       if (this.cerrandoLocal || this.pc !== pc) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        this.desconexionRemota('Se perdió la conexión P2P con el rival.');
+        this.alFallarConexionPeer(
+          'Se perdió la conexión P2P con el rival.',
+          'No se pudo establecer la conexión P2P con el rival. Revisa el código de respuesta o genera una nueva invitación.',
+        );
       }
     };
 
     pc.oniceconnectionstatechange = () => {
       if (this.cerrandoLocal || this.pc !== pc) return;
       if (pc.iceConnectionState === 'failed') {
-        this.desconexionRemota('No se pudo establecer la conexión P2P con el rival.');
+        this.alFallarConexionPeer(
+          'No se pudo establecer la conexión P2P con el rival.',
+          'No se pudo establecer la conexión P2P con el rival. Revisa el código de respuesta o genera una nueva invitación.',
+        );
       }
     };
 
@@ -562,6 +776,7 @@ export class ClienteRedP2P {
 
   private alAbrirCanal(): void {
     if (this.cerrandoLocal) return;
+    this.detenerTemporizadorConexion();
     this.iniciarPing();
     this.actualizarEstado({
       estado: 'conectado',
@@ -591,6 +806,49 @@ export class ClienteRedP2P {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+  }
+
+  private detenerTemporizadorConexion(): void {
+    if (this.conexionTimer !== null) {
+      clearTimeout(this.conexionTimer);
+      this.conexionTimer = null;
+    }
+  }
+
+  private iniciarTemporizadorConexion(pc: RTCPeerConnection, sesion: number): void {
+    this.detenerTemporizadorConexion();
+    this.conexionTimer = setTimeout(() => {
+      this.conexionTimer = null;
+      if (
+        this.cerrandoLocal ||
+        this.pc !== pc ||
+        this.sesionId !== sesion ||
+        this.estadoRed.estado === 'conectado'
+      ) {
+        return;
+      }
+      this.abortarConexion(
+        'No se pudo establecer la conexión P2P con el rival. Revisa el código de respuesta o genera una nueva invitación.',
+      );
+    }, this.conexionTimeoutMs);
+  }
+
+  /** Si el Host aún está conectando, vuelve a la pantalla de sala con error recuperable. */
+  private alFallarConexionPeer(mensajeEnPartida: string, mensajeConectando: string): void {
+    if (this.estadoRed.estado === 'conectando') {
+      this.abortarConexion(mensajeConectando);
+      return;
+    }
+    this.desconexionRemota(mensajeEnPartida);
+  }
+
+  private abortarConexion(mensaje: string): void {
+    this.sesionId += 1;
+    this.cerrandoLocal = true;
+    this.limpiarConexion();
+    this.cerrandoLocal = false;
+    this.estadoRed.codigoInvitacion = '';
+    this.fallar(new ErrorRed('conexion_fallida', mensaje));
   }
 
   private recibirTexto(texto: string): void {
@@ -656,6 +914,7 @@ export class ClienteRedP2P {
 
   private limpiarConexion(): void {
     this.detenerPing();
+    this.detenerTemporizadorConexion();
     if (this.canal) {
       this.canal.onopen = null;
       this.canal.onclose = null;
@@ -772,7 +1031,7 @@ export class ClienteRedP2P {
       throw this.fallar(
         new ErrorRed(
           'respuesta_invalida',
-          'El código pegado no es una respuesta de invitado.',
+          'Ese código es una invitación de Host, no una respuesta. Pide al Invitado su código de respuesta.',
         ),
       );
     }
@@ -803,6 +1062,10 @@ export class ClienteRedP2P {
         ),
       );
     }
+    if (this.pc !== pc || this.sesionId !== sesion || this.cerrandoLocal) return;
+    if (this.estadoRed.estado === 'conectando') {
+      this.iniciarTemporizadorConexion(pc, sesion);
+    }
   }
 
   /** Procesa la invitación como Invitado y devuelve el código de respuesta base64url. */
@@ -819,7 +1082,7 @@ export class ClienteRedP2P {
       throw this.fallar(
         new ErrorRed(
           'invitacion_invalida',
-          'El código pegado no es una invitación de Host.',
+          'Ese código es una respuesta de Invitado, no una invitación de Host. Pide al Host que te envíe su código de invitación.',
         ),
       );
     }

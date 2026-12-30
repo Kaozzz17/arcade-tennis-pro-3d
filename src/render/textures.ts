@@ -35,8 +35,8 @@ function seededRandom(seed: number): () => number {
 
 export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   const surf = SURFACES[surface];
-  const width = 256;
-  const height = 512;
+  const width = 512;
+  const height = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -49,14 +49,14 @@ export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   const toPxX = (x: number): number => Math.round(((x + totalX / 2) / totalX) * width);
   const toPxY = (y: number): number => Math.round(((y + totalY / 2) / totalY) * height);
 
-  // Outer runoff in pixel blocks
+  // Outer runoff in pixel blocks with subtle checker texture
   ctx.fillStyle = surf.outerColor;
   ctx.fillRect(0, 0, width, height);
-  for (let gy = 0; gy < height; gy += 8) {
-    for (let gx = 0; gx < width; gx += 8) {
-      if (((gx / 8) + (gy / 8)) % 2 === 0) {
-        ctx.fillStyle = 'rgba(255,255,255,0.03)';
-        ctx.fillRect(gx, gy, 8, 8);
+  for (let gy = 0; gy < height; gy += 16) {
+    for (let gx = 0; gx < width; gx += 16) {
+      if (((gx / 16) + (gy / 16)) % 2 === 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.035)';
+        ctx.fillRect(gx, gy, 16, 16);
       }
     }
   }
@@ -69,48 +69,107 @@ export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   ctx.fillStyle = surf.courtColor;
   ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
 
-  // Surface-specific pixel detail
+  // Surface-specific detail
   if (surface === 'hierba') {
-    const stripes = 16;
+    const stripes = 24;
     const sh = Math.max(1, Math.round((y1 - y0) / stripes));
     for (let i = 0; i < stripes; i += 1) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.09)';
       const sy = y0 + i * sh;
       ctx.fillRect(x0, sy, x1 - x0, Math.min(sh, y1 - sy));
     }
     const rand = seededRandom(11);
-    for (let i = 0; i < 380; i += 1) {
+    for (let i = 0; i < 2600; i += 1) {
       const gx = x0 + Math.floor(rand() * (x1 - x0));
       const gy = y0 + Math.floor(rand() * (y1 - y0));
       ctx.fillStyle = i % 2 === 0 ? 'rgba(210,255,140,0.22)' : 'rgba(20,70,20,0.22)';
-      ctx.fillRect(gx, gy, 2, 2);
+      ctx.fillRect(gx, gy, 3, 3);
     }
+    // Zonas de desgaste en fondos y zona de saque
+    ctx.fillStyle = 'rgba(120,95,50,0.16)';
+    ctx.fillRect(x0, y0, x1 - x0, 18);
+    ctx.fillRect(x0, y1 - 18, x1 - x0, 18);
+    ctx.fillStyle = 'rgba(240,255,220,0.05)';
+    ctx.fillRect(toPxX(-COURT.SINGLES_HALF_X), toPxY(-COURT.SERVICE_Y), toPxX(COURT.SINGLES_HALF_X) - toPxX(-COURT.SINGLES_HALF_X), toPxY(COURT.SERVICE_Y) - toPxY(-COURT.SERVICE_Y));
   } else if (surface === 'tierra') {
+    const grad = ctx.createLinearGradient(0, y0, 0, y1);
+    grad.addColorStop(0, 'rgba(255,170,100,0.10)');
+    grad.addColorStop(0.5, 'rgba(120,40,10,0.06)');
+    grad.addColorStop(1, 'rgba(255,170,100,0.10)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     const rand = seededRandom(37);
-    for (let i = 0; i < 1500; i += 1) {
+    for (let i = 0; i < 5200; i += 1) {
       const gx = x0 + Math.floor(rand() * (x1 - x0));
       const gy = y0 + Math.floor(rand() * (y1 - y0));
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,196,128,0.26)' : 'rgba(70,24,8,0.24)';
-      ctx.fillRect(gx, gy, 2, 2);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,196,128,0.24)' : 'rgba(70,24,8,0.22)';
+      ctx.fillRect(gx, gy, 3, 3);
+    }
+    // Barrido de rastrillo característico de tierra batida
+    ctx.strokeStyle = 'rgba(255,205,155,0.12)';
+    ctx.lineWidth = 3;
+    for (let i = 1; i <= 6; i += 1) {
+      ctx.beginPath();
+      ctx.ellipse(width / 2, height / 2, 70 + i * 34, 130 + i * 62, 0, 0, Math.PI * 2);
+      ctx.stroke();
     }
     // Líneas de cal más claras junto a fondos
-    ctx.fillStyle = 'rgba(255,220,180,0.14)';
-    ctx.fillRect(x0, y0, x1 - x0, 4);
-    ctx.fillRect(x0, y1 - 4, x1 - x0, 4);
+    ctx.fillStyle = 'rgba(255,220,180,0.16)';
+    ctx.fillRect(x0, y0, x1 - x0, 8);
+    ctx.fillRect(x0, y1 - 8, x1 - x0, 8);
   } else {
-    // Hardcourt: damero de bloques y bandas de tono
-    for (let gy = y0; gy < y1; gy += 8) {
-      for (let gx = x0; gx < x1; gx += 8) {
-        const col = Math.floor((gx - x0) / 8);
-        const row = Math.floor((gy - y0) / 8);
+    // Hardcourt: damero de bloques + zona interior más clara + logo central
+    for (let gy = y0; gy < y1; gy += 16) {
+      for (let gx = x0; gx < x1; gx += 16) {
+        const col = Math.floor((gx - x0) / 16);
+        const row = Math.floor((gy - y0) / 16);
         ctx.fillStyle =
-          (col + row) % 2 === 0 ? 'rgba(255,255,255,0.055)' : 'rgba(10,25,60,0.09)';
-        ctx.fillRect(gx, gy, Math.min(8, x1 - gx), Math.min(8, y1 - gy));
+          (col + row) % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(10,25,60,0.10)';
+        ctx.fillRect(gx, gy, Math.min(16, x1 - gx), Math.min(16, y1 - gy));
       }
     }
+    const ix0 = toPxX(-COURT.SINGLES_HALF_X);
+    const ix1 = toPxX(COURT.SINGLES_HALF_X);
+    ctx.fillStyle = 'rgba(255,255,255,0.055)';
+    ctx.fillRect(ix0, y0, ix1 - ix0, y1 - y0);
+    // Círculo y logo de pista
+    ctx.strokeStyle = 'rgba(214,254,0,0.32)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(width / 2, height / 2, 88, 175, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.font = '800 44px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ARCADE TENNIS PRO', 0, 0);
+    ctx.restore();
     ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    ctx.fillRect(x0, y0 + Math.round((y1 - y0) / 2) - 6, x1 - x0, 12);
+    ctx.fillRect(x0, y0 + Math.round((y1 - y0) / 2) - 10, x1 - x0, 20);
   }
+
+  // Branding lateral en el runoff
+  ctx.save();
+  ctx.translate(toPxX(-COURT.DOUBLES_HALF_X) - 34, height / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.20)';
+  ctx.font = '800 30px "Arial Black", Impact, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ATP 250 · ARCADE TENNIS PRO 3D', 0, 0);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(toPxX(COURT.DOUBLES_HALF_X) + 34, height / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.20)';
+  ctx.font = '800 30px "Arial Black", Impact, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ATP 250 · ARCADE TENNIS PRO 3D', 0, 0);
+  ctx.restore();
 
   // ITF lines as crisp pixel rectangles (same coordinates as COURT constants)
   ctx.fillStyle = surf.lineColor;
@@ -129,27 +188,27 @@ export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   };
 
   // Baselines
-  line(-COURT.DOUBLES_HALF_X, -COURT.HALF_Y, COURT.DOUBLES_HALF_X, -COURT.HALF_Y, 3);
-  line(-COURT.DOUBLES_HALF_X, COURT.HALF_Y, COURT.DOUBLES_HALF_X, COURT.HALF_Y, 3);
+  line(-COURT.DOUBLES_HALF_X, -COURT.HALF_Y, COURT.DOUBLES_HALF_X, -COURT.HALF_Y, 7);
+  line(-COURT.DOUBLES_HALF_X, COURT.HALF_Y, COURT.DOUBLES_HALF_X, COURT.HALF_Y, 7);
 
   // Doubles sidelines
-  line(-COURT.DOUBLES_HALF_X, -COURT.HALF_Y, -COURT.DOUBLES_HALF_X, COURT.HALF_Y, 2);
-  line(COURT.DOUBLES_HALF_X, -COURT.HALF_Y, COURT.DOUBLES_HALF_X, COURT.HALF_Y, 2);
+  line(-COURT.DOUBLES_HALF_X, -COURT.HALF_Y, -COURT.DOUBLES_HALF_X, COURT.HALF_Y, 5);
+  line(COURT.DOUBLES_HALF_X, -COURT.HALF_Y, COURT.DOUBLES_HALF_X, COURT.HALF_Y, 5);
 
   // Singles sidelines
-  line(-COURT.SINGLES_HALF_X, -COURT.HALF_Y, -COURT.SINGLES_HALF_X, COURT.HALF_Y, 2);
-  line(COURT.SINGLES_HALF_X, -COURT.HALF_Y, COURT.SINGLES_HALF_X, COURT.HALF_Y, 2);
+  line(-COURT.SINGLES_HALF_X, -COURT.HALF_Y, -COURT.SINGLES_HALF_X, COURT.HALF_Y, 5);
+  line(COURT.SINGLES_HALF_X, -COURT.HALF_Y, COURT.SINGLES_HALF_X, COURT.HALF_Y, 5);
 
   // Service lines
-  line(-COURT.SINGLES_HALF_X, -COURT.SERVICE_Y, COURT.SINGLES_HALF_X, -COURT.SERVICE_Y, 2);
-  line(-COURT.SINGLES_HALF_X, COURT.SERVICE_Y, COURT.SINGLES_HALF_X, COURT.SERVICE_Y, 2);
+  line(-COURT.SINGLES_HALF_X, -COURT.SERVICE_Y, COURT.SINGLES_HALF_X, -COURT.SERVICE_Y, 5);
+  line(-COURT.SINGLES_HALF_X, COURT.SERVICE_Y, COURT.SINGLES_HALF_X, COURT.SERVICE_Y, 5);
 
   // Center service line
-  line(0, -COURT.SERVICE_Y, 0, COURT.SERVICE_Y, 2);
+  line(0, -COURT.SERVICE_Y, 0, COURT.SERVICE_Y, 5);
 
   // Center marks on baselines
-  line(0, -COURT.HALF_Y, 0, -COURT.HALF_Y + 0.35, 2);
-  line(0, COURT.HALF_Y, 0, COURT.HALF_Y - 0.35, 2);
+  line(0, -COURT.HALF_Y, 0, -COURT.HALF_Y + 0.42, 5);
+  line(0, COURT.HALF_Y, 0, COURT.HALF_Y - 0.42, 5);
 
   return createPixelTexture(canvas);
 }

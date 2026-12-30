@@ -166,6 +166,51 @@ export function aplicarSnapshotPartido(
   Object.assign(match.netRipple, snapshot.netRipple);
 }
 
+/**
+ * Gira 180° el snapshot (x, y -> -x, -y) para que el Invitado lo renderice desde su
+ * propio punto de vista: su jugador queda abajo (cerca de cámara) y el Host arriba.
+ */
+export function espejarSnapshotPartido(snapshot: SnapshotPartido): SnapshotPartido {
+  const copia = structuredClone(snapshot);
+  const invertirPunto = (p: { x: number; y: number }): void => {
+    p.x = -p.x;
+    p.y = -p.y;
+  };
+
+  copia.pelota.x = -copia.pelota.x;
+  copia.pelota.y = -copia.pelota.y;
+  copia.pelota.vx = -copia.pelota.vx;
+  copia.pelota.vy = -copia.pelota.vy;
+  for (const punto of copia.pelota.trail) invertirPunto(punto);
+  if (copia.pelota.firstBouncePos) invertirPunto(copia.pelota.firstBouncePos);
+
+  for (const actor of copia.actores) {
+    actor.x = -actor.x;
+    actor.y = -actor.y;
+    actor.vx = -actor.vx;
+    actor.vy = -actor.vy;
+    actor.diveDirX = -actor.diveDirX;
+    actor.diveDirY = -actor.diveDirY;
+    actor.facing = actor.facing + Math.PI;
+  }
+
+  for (const marca of copia.marcas) {
+    marca.x = -marca.x;
+    marca.y = -marca.y;
+    marca.angle = marca.angle + Math.PI;
+  }
+
+  copia.hawkeye.x = -copia.hawkeye.x;
+  copia.hawkeye.y = -copia.hawkeye.y;
+  copia.netRipple.x = -copia.netRipple.x;
+  if (copia.ultimaDecision) invertirPunto(copia.ultimaDecision.pos);
+  for (const ev of copia.eventos) {
+    if (typeof ev.x === 'number') ev.x = -ev.x;
+    if (typeof ev.y === 'number') ev.y = -ev.y;
+  }
+  return copia;
+}
+
 /** Devuelve una copia de la entrada con los flancos de pulsación ya consumidos. */
 export function sinBordesEntrada(input: GameInputState): GameInputState {
   return {

@@ -145,6 +145,22 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
       n.stop(now + 0.13);
     }
 
+    // Cuerpo grave del impacto: da pegada a planos, smashes y especiales.
+    const cuerpo = this.ctx.createOscillator();
+    const cuerpoGain = this.ctx.createGain();
+    cuerpo.type = 'sine';
+    cuerpo.frequency.setValueAtTime(shot === 'smash' || shot === 'special' ? 110 : 86, now);
+    cuerpo.frequency.exponentialRampToValueAtTime(42, now + 0.13);
+    const fuerzaCuerpo =
+      shot === 'smash' || shot === 'special' ? 0.42 * p : shot === 'drop' ? 0.06 : 0.2 * p;
+    cuerpoGain.gain.setValueAtTime(0.001, now);
+    cuerpoGain.gain.linearRampToValueAtTime(fuerzaCuerpo, now + 0.006);
+    cuerpoGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    cuerpo.connect(cuerpoGain);
+    cuerpoGain.connect(this.sfxGain);
+    cuerpo.start(now);
+    cuerpo.stop(now + 0.16);
+
     if (quality === 'perfecto' || shot === 'special') {
       const chime = this.ctx.createOscillator();
       const cg = this.ctx.createGain();

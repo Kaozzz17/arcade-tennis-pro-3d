@@ -8,7 +8,7 @@ import type {
   ShotType,
   SurfaceId,
 } from '../types/game';
-import { predictBallLanding } from './physics';
+import { evaluateLineCall, predictBallLanding } from './physics';
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -111,10 +111,22 @@ export function decideAIAction(params: {
     const desiredInterceptY =
       effectiveOrder === 'net' ? sideSign * 3.1 : sideSign * (COURT.HALF_Y - 1.4);
     const pred = predictBallLanding(ball, surface, 2.8, desiredInterceptY);
+    // Si el golpe rival va claramente fuera o a la red, se deja pasar: no se regala un golpe imposible.
+    const antesDelBote = ball.totalBounces === 0;
+    const landing = evaluateLineCall(
+      pred.bounceX,
+      pred.bounceY,
+      mode,
+      ball.serveActive && antesDelBote,
+      ball.serveBox,
+      ball.serveTargetTeam,
+    );
+    const bolaFuera = antesDelBote && !landing.inBounds;
+    const bolaRed = antesDelBote && pred.hitNet;
 
     // Choose who chases the ball in doubles
-    let assignedToMe = true;
-    if (mode === 'doubles' && teammates.length > 0) {
+    let assignedToMe = !bolaFuera && !bolaRed;
+    if (assignedToMe && mode === 'doubles' && teammates.length > 0) {
       const myDist = Math.hypot(actor.x - pred.bounceX, actor.y - pred.bounceY);
       for (const mate of teammates) {
         if (mate.id === actor.id) continue;
@@ -146,7 +158,7 @@ export function decideAIAction(params: {
       const distToTarget = Math.hypot(targetX - actor.x, targetY - actor.y);
       sprint = distToTarget > 3.2 && actor.stamina > 25;
 
-      const reachable = distToBall <= diff.reach * 1.18 && ball.z <= 2.95;
+      const reachable = distToBall <= diff.reach * 1.06 && ball.z <= 2.95;
       const rightDepth = ball.y * sideSign > 0.8;
       if (reachable && rightDepth && actor.hitCooldown <= 0) {
         shouldSwing = true;
@@ -176,7 +188,7 @@ export function decideAIAction(params: {
     const oppDeep = Math.abs(primaryOpp.y) > COURT.HALF_Y - 2.2;
     const oppAtNet = Math.abs(primaryOpp.y) < 5.0;
 
-    if (ball.z > 2.05 && Math.abs(actor.y) < 7.2) {
+    if (ball.z > 2.05 && Math.abs(actor.y) < COURT.HALF_Y * 0.56) {
       shotType = 'smash';
       aimY = oppSideSign * 6.8;
     } else if (actor.con >= COURT.SPECIAL_COST && actor.style === 'jefe' && rng() < 0.28) {
@@ -187,7 +199,7 @@ export function decideAIAction(params: {
     } else if (oppDeep && actor.style !== 'defensivo' && rng() < 0.16 * diff.iq) {
       shotType = 'drop';
       aimY = oppSideSign * 3.1;
-    } else if (Math.abs(actor.y) < 4.5 && ball.totalBounces === 0) {
+    } else if (Math.abs(actor.y) < COURT.HALF_Y * 0.33 && ball.totalBounces === 0) {
       shotType = 'volley';
       aimY = oppSideSign * 6.5;
     } else if (actor.style === 'defensivo' && rng() < 0.34) {
@@ -200,7 +212,7 @@ export function decideAIAction(params: {
   }
 
   // Apply precision/fatigue dispersion error
-  const errorSpread = (diff.error * 0.92) / Math.max(0.45, preFactor);
+  const errorSpread = (diff.error * 1.08) / Math.max(0.45, preFactor);
   aimX = clamp(aimX + (rng() * 2 - 1) * errorSpread * 0.55, -halfX - 0.38, halfX + 0.38);
   aimY = clamp(
     aimY + (rng() * 2 - 1) * errorSpread * 0.55,

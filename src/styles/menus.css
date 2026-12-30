@@ -756,3 +756,52 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== INTERACCIÓN DE MENÚS ==================== */
+button:focus-visible,
+[data-nav]:focus-visible,
+.card.clickable:focus-visible,
+.seg-btn:focus-visible,
+.swatch-btn:focus-visible {
+  outline: 3px solid var(--lime);
+  outline-offset: 3px;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 #000;
+}
+
+.card.clickable {
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+}
+
+.card.clickable:active {
+  transform: translate(1px, 1px) scale(0.995);
+}
+
+.btn {
+  transition: transform 100ms ease, box-shadow 100ms ease, background 140ms ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 #000;
+}
+
+.hero-actions .btn {
+  animation: menu-btn-in 420ms ease both;
+}
+
+.hero-actions .btn:nth-child(2) { animation-delay: 60ms; }
+.hero-actions .btn:nth-child(3) { animation-delay: 120ms; }
+.hero-actions .btn:nth-child(4) { animation-delay: 180ms; }
+.hero-actions .btn:nth-child(5) { animation-delay: 240ms; }
+
+@keyframes menu-btn-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

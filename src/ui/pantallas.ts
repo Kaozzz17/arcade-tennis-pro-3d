@@ -57,6 +57,7 @@ export interface MultiplayerUIState {
   nombreLocal: string;
   superficie: SurfaceId;
   formatoId: MatchFormatId;
+  modo: MatchMode;
   codigoInvitacion: string;
   codigoRespuesta: string;
   listoLocal: boolean;
@@ -115,7 +116,9 @@ export interface ScreenActions {
   quitMatchToMenu: () => void;
   afterResultAction: () => void;
   setMpDraft: (patch: Partial<MultiplayerUIState>) => void;
-  setMpConfig: (patch: Partial<Pick<MultiplayerUIState, 'superficie' | 'formatoId'>>) => void;
+  setMpConfig: (
+    patch: Partial<Pick<MultiplayerUIState, 'superficie' | 'formatoId' | 'modo'>>,
+  ) => void;
   entrarComoHost: () => void;
   entrarComoInvitado: () => void;
   crearSalaHost: () => void;
@@ -294,11 +297,11 @@ export class ScreenManager {
           <div class="hero-eyebrow">● LIVE 3D STADIUM · DEMO EN VIVO</div>
           <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO 3D</span></h1>
           <p class="hero-subtitle">
-            Física determinista Magnus, Timing Meter TopSpin, Ojo de Halcón 3D y Modo Carrera Top 100 ATP a 60 FPS en el navegador.
+            Física determinista Magnus, Timing Meter TopSpin, Ojo de Halcón 3D y Modo Carrera Top 250 ATP a 60 FPS en el navegador.
           </p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary btn-lg" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
-              ${hasCareer ? `Continuar Carrera (#${p?.rank ?? 100})` : 'Nueva Carrera Top 100'}
+              ${hasCareer ? `Continuar Carrera (#${p?.rank ?? 250})` : 'Nueva Carrera Top 250'}
             </button>
             <button type="button" class="btn btn-lg" data-nav="rapido">Partido Rápido</button>
             <button type="button" class="btn btn-cyan" data-nav="multijugador">Multijugador</button>
@@ -443,6 +446,9 @@ export class ScreenManager {
 
   private renderCrearJugador(actions: ScreenActions): void {
     const cd = this.createDraft;
+    const nombreValido = cd.playerName.trim().length >= 3;
+    const paisValido = /^[A-Za-z]{3}$/.test(cd.country.trim());
+    const puedeCrear = nombreValido && paisValido;
     this.root.innerHTML = `
       <div class="menu-backdrop">
         <div class="screen-panel medium">
@@ -454,15 +460,21 @@ export class ScreenManager {
             <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
           </div>
           <div class="screen-body">
+            <div class="inline-note">
+              <strong>Modo Carrera:</strong> crea tu personaje antes de empezar. Debes indicar un nombre (mínimo 3 letras) y un país de 3 letras para fichar por la ATP y comenzar en el puesto #250.
+            </div>
             <div class="grid-2">
               <div class="field">
                 <label>Nombre completo</label>
-                <input class="input" maxlength="22" data-ref="cName" value="${cd.playerName}" />
+                <input class="input" maxlength="22" data-ref="cName" value="${cd.playerName}" placeholder="Ej. ALEX VEGA" />
               </div>
               <div class="field">
                 <label>País (código 3 letras)</label>
-                <input class="input" maxlength="3" data-ref="cCountry" value="${cd.country}" />
+                <input class="input" maxlength="3" data-ref="cCountry" value="${cd.country}" placeholder="ESP" />
               </div>
+            </div>
+            <div class="inline-note" data-ref="cError" style="color:#fecaca;border-left-color:var(--danger);display:${puedeCrear ? 'none' : 'block'};">
+              Completa tu nombre (mínimo 3 letras) y un país válido de 3 letras para crear el personaje.
             </div>
 
             <div class="field">
@@ -512,18 +524,30 @@ export class ScreenManager {
           </div>
           <div class="screen-footer">
             <button type="button" class="btn" data-nav="principal">Cancelar</button>
-            <button type="button" class="btn btn-primary btn-lg" data-action="createSubmit">Empezar Temporada #100</button>
+            <button type="button" class="btn btn-primary btn-lg" data-action="createSubmit" ${puedeCrear ? '' : 'disabled'}>Empezar Temporada #250</button>
           </div>
         </div>
       </div>
     `;
     this.bindNav(actions);
     const rerender = () => this.renderCrearJugador(actions);
+    const validarBorrador = (): boolean => {
+      const okNombre = this.createDraft.playerName.trim().length >= 3;
+      const okPais = /^[A-Za-z]{3}$/.test(this.createDraft.country.trim());
+      const ok = okNombre && okPais;
+      const btn = this.root.querySelector<HTMLButtonElement>('[data-action="createSubmit"]');
+      if (btn) btn.disabled = !ok;
+      const err = this.root.querySelector<HTMLElement>('[data-ref="cError"]');
+      if (err) err.style.display = ok ? 'none' : 'block';
+      return ok;
+    };
     this.root.querySelector('[data-ref="cName"]')?.addEventListener('input', (e) => {
       this.createDraft.playerName = (e.target as HTMLInputElement).value;
+      validarBorrador();
     });
     this.root.querySelector('[data-ref="cCountry"]')?.addEventListener('input', (e) => {
       this.createDraft.country = (e.target as HTMLInputElement).value.toUpperCase();
+      validarBorrador();
     });
     this.root.querySelectorAll('[data-cstyle]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -556,6 +580,7 @@ export class ScreenManager {
       });
     });
     this.root.querySelector('[data-action="createSubmit"]')?.addEventListener('click', () => {
+      if (!validarBorrador()) return;
       actions.createCareer({ ...this.createDraft });
     });
   }
@@ -603,7 +628,7 @@ export class ScreenManager {
               <div class="card active">
                 <div class="card-title">
                   <span>${c.activeTournament ? c.activeTournament.name : (ev?.name ?? 'Descanso')}</span>
-                  <span class="chip lime">${c.activeTournament ? c.activeTournament.tier : (ev?.tier ?? 'LIBRE')}</span>
+                  <span class="chip lime">${c.activeTournament ? c.activeTournament.tier : (ev?.tier ?? 'TOP 250')}</span>
                 </div>
                 <div class="card-sub">
                   ${c.activeTournament ? `Ronda actual: ${roundLabel(c.activeTournament.currentRound)} · ${SURFACES[c.activeTournament.surface].name}` : `${ev ? `${ev.city} · ${SURFACES[ev.surface].name} · ${ev.mode === 'doubles' ? 'DOBLES 2v2' : 'INDIVIDUALES'}` : ''}`}
@@ -614,7 +639,7 @@ export class ScreenManager {
                     c.activeTournament
                       ? `<button type="button" class="btn btn-primary" data-nav="torneo">Continuar Torneo</button>
                          <button type="button" class="btn" data-nav="cuadro">Ver Cuadro</button>`
-                      : `<button type="button" class="btn btn-primary" data-nav="torneo" ${canEnter ? '' : 'disabled'}>${canEnter ? 'Ir al Torneo' : ev?.played ? 'Semana completada' : `Requiere Top ${rule?.minRank ?? 100}`}</button>
+                      : `<button type="button" class="btn btn-primary" data-nav="torneo" ${canEnter ? '' : 'disabled'}>${canEnter ? 'Ir al Torneo' : ev?.played ? 'Semana completada' : `Requiere Top ${rule?.minRank ?? 250}`}</button>
                          <button type="button" class="btn" data-action="restWeek">Descansar (+38%)</button>`
                   }
                   <button type="button" class="btn btn-cyan" data-action="exhibition">Exhibición</button>
@@ -649,7 +674,7 @@ export class ScreenManager {
 
             <div class="grid-4">
               <button type="button" class="btn" data-nav="calendario">Calendario 40 sem</button>
-              <button type="button" class="btn" data-nav="ranking">Ranking Top 100</button>
+              <button type="button" class="btn" data-nav="ranking">Ranking Top 250</button>
               <button type="button" class="btn" data-nav="entrenar">Entrenar (4 juegos)</button>
               <button type="button" class="btn" data-nav="historial">Historial &amp; Stats</button>
             </div>
@@ -1075,7 +1100,7 @@ export class ScreenManager {
           <div class="screen-header">
             <div class="screen-title-group">
               <div class="screen-eyebrow">Clasificación rodante 52 semanas</div>
-              <h2 class="screen-title">Ranking Top 100 ATP</h2>
+              <h2 class="screen-title">Ranking Top 250 ATP</h2>
             </div>
             <button type="button" class="btn btn-sm" data-nav="carrera">Volver</button>
           </div>
@@ -1551,6 +1576,13 @@ export class ScreenManager {
                       .join('')}
                   </select>
                 </div>
+                <div class="field">
+                  <label>Modalidad</label>
+                  <div class="segmented">
+                    <button type="button" class="seg-btn ${d.modo === 'singles' ? 'active' : ''}" data-mp-modo="singles" ${enCurso ? 'disabled' : ''}>Individuales</button>
+                    <button type="button" class="seg-btn ${d.modo === 'doubles' ? 'active' : ''}" data-mp-modo="doubles" ${enCurso ? 'disabled' : ''}>Dobles 2v2</button>
+                  </div>
+                </div>
                 <div class="mp-status ${red.estado === 'error' ? 'danger' : conectado ? 'ok' : ''}">
                   Estado: <strong>${escaparHtml(etiquetaEstadoRed(red.estado))}</strong>
                 </div>
@@ -1594,6 +1626,12 @@ export class ScreenManager {
       el.addEventListener('click', () => {
         const surf = (el as HTMLElement).dataset.mpSurf as SurfaceId | undefined;
         if (surf) actions.setMpConfig({ superficie: surf });
+      });
+    });
+    this.root.querySelectorAll('[data-mp-modo]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const modo = (el as HTMLElement).dataset.mpModo as MatchMode | undefined;
+        if (modo) actions.setMpConfig({ modo });
       });
     });
     q<HTMLSelectElement>('mpFormato').addEventListener('change', (e) => {
@@ -1747,7 +1785,7 @@ export class ScreenManager {
             <div class="card">
               <div class="card-title">
                 <span>Partido configurado por el Host</span>
-                <span class="chip">${SURFACES[d.superficie].shortName} · ${MATCH_FORMATS[d.formatoId].label}</span>
+                <span class="chip">${d.modo === 'doubles' ? 'DOBLES 2v2' : 'INDIVIDUALES'} · ${SURFACES[d.superficie].shortName} · ${MATCH_FORMATS[d.formatoId].label}</span>
               </div>
               <div class="mp-ready-row">
                 <div><strong>Tú</strong> (${esHost ? 'Host' : 'Invitado'}) ${chipListo(d.listoLocal)}</div>
