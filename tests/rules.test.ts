@@ -367,31 +367,52 @@ describe('Timing de golpeo (estilo TopSpin 2K25)', () => {
 });
 
 describe('Saque en dos pasos, efectos y faltas', () => {
-  it('exige lanzar y después golpear cerca del ápice para un saque perfecto', () => {
+  it('exige mantener para lanzar y soltar cerca del ápice para un saque perfecto', () => {
     const match = new TennisMatch(makeTestConfig('pro'), () => 0.5);
 
-    // Paso 1: pulsar inicia el lanzamiento
-    match.step(1 / 60, makeInput({ flatPressed: true }));
+    // Mantener un botón de golpeo inicia el lanzamiento.
+    match.step(1 / 60, makeInput({ flatHeld: true }));
     expect(match.phase).toBe('serving');
     expect(match.serveTossActive).toBe(true);
     expect(match.ball.z).toBeCloseTo(SAQUE.ALTURA_MANO, 2);
 
-    // La bola sube hasta el ápice sin golpear
+    // Manteniendo, la bola sube hasta el ápice.
     const pasosApex = Math.round(SAQUE.TIEMPO_APEX * 60);
     for (let i = 0; i < pasosApex; i += 1) {
-      match.step(1 / 60, makeInput());
+      match.step(1 / 60, makeInput({ flatHeld: true }));
     }
     expect(match.serveTossActive).toBe(true);
     expect(match.ball.z).toBeGreaterThan(SAQUE.ALTURA_APEX - 0.1);
 
-    // Paso 2: golpear en el ápice
-    match.step(1 / 60, makeInput({ flatPressed: true }));
+    // Soltar en el ápice => saque perfecto.
+    match.step(1 / 60, makeInput({ flatReleased: true }));
     expect(match.phase).toBe('rally');
     expect(match.ball.inPlay).toBe(true);
     expect(match.ball.serveActive).toBe(true);
     expect(match.ultimoTiming.calidad).toBe('perfecto');
     expect(match.stats.firstServesTotal).toBe(1);
     expect(match.ball.lastSpeedKmh).toBeGreaterThan(120);
+  });
+
+  it('soltar muy pronto produce un saque fallido y soltar muy tarde penaliza la calidad', () => {
+    const match = new TennisMatch(makeTestConfig('pro'), () => 0.5);
+
+    // Lanzar y soltar casi de inmediato => muy temprano.
+    match.step(1 / 60, makeInput({ flatHeld: true }));
+    match.step(1 / 60, makeInput({ flatReleased: true }));
+    expect(match.phase).toBe('rally');
+    expect(match.ultimoTiming.calidad).toBe('muy_temprano');
+
+    // Lanzar, esperar a que baje la bola y soltar => muy tarde.
+    const tarde = new TennisMatch(makeTestConfig('pro'), () => 0.5);
+    tarde.step(1 / 60, makeInput({ flatHeld: true }));
+    const pasosTarde = Math.round(SAQUE.TIEMPO_APEX * 2 * 60);
+    for (let i = 0; i < pasosTarde; i += 1) {
+      tarde.step(1 / 60, makeInput({ flatHeld: true }));
+    }
+    tarde.step(1 / 60, makeInput({ flatReleased: true }));
+    expect(tarde.phase).toBe('rally');
+    expect(tarde.ultimoTiming.calidad).toBe('muy_tarde');
   });
 
   it('el 1º saque es más rápido y arriesgado que el 2º, con dirección y efecto', () => {

@@ -729,19 +729,26 @@ class ArcadeTennisApp {
     const superficie = this.activeMatch?.config.surface ?? this.demoMatch.config.surface;
     for (const ev of events) {
       if (ev.type === 'hit') {
+        const calidad = ev.quality ?? 'perfecto';
         if (!silentAudio && ev.shot && ev.quality) {
           this.audio.playHit(ev.shot, ev.quality, ev.power ?? 1);
         }
-        if (ev.quality === 'perfecto' || ev.shot === 'special') {
-          this.renderer.spawnImpactBurst(
-            ev.x ?? 0,
-            ev.y ?? 0,
-            ev.z ?? 1,
-            '#d6fe00',
-            ev.shot === 'special' ? 24 : 14,
-            ev.shot === 'special' ? 5.2 : 3.6,
-          );
-        }
+        // Feedback visual de color según la calidad del golpe/saque.
+        const colorImpacto =
+          calidad === 'perfecto'
+            ? '#4ade80'
+            : calidad === 'temprano' || calidad === 'tarde'
+              ? '#facc15'
+              : '#ff4d4d';
+        const esMalo = calidad === 'muy_temprano' || calidad === 'muy_tarde';
+        this.renderer.spawnImpactBurst(
+          ev.x ?? 0,
+          ev.y ?? 0,
+          ev.z ?? 1,
+          colorImpacto,
+          ev.shot === 'special' ? 24 : calidad === 'perfecto' ? 16 : esMalo ? 6 : 10,
+          ev.shot === 'special' ? 5.2 : calidad === 'perfecto' ? 4.2 : esMalo ? 2.2 : 3.0,
+        );
       } else if (ev.type === 'bounce') {
         if (!silentAudio) this.audio.playBounce(superficie, ev.speed ?? 12);
         this.renderer.spawnImpactBurst(ev.x ?? 0, ev.y ?? 0, 0.08, ev.color ?? '#bae6fd', 10, 2.5);

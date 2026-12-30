@@ -181,6 +181,8 @@ export function espejarSnapshotPartido(snapshot: SnapshotPartido): SnapshotParti
   copia.pelota.y = -copia.pelota.y;
   copia.pelota.vx = -copia.pelota.vx;
   copia.pelota.vy = -copia.pelota.vy;
+  // El efecto lateral (Magnus) también debe invertirse con el eje X.
+  copia.pelota.spinX = -copia.pelota.spinX;
   for (const punto of copia.pelota.trail) invertirPunto(punto);
   if (copia.pelota.firstBouncePos) invertirPunto(copia.pelota.firstBouncePos);
 

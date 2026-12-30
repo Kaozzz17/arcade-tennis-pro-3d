@@ -11,6 +11,12 @@ import {
   validarMensajeRed,
 } from '../src/core/red';
 import { TennisMatch } from '../src/engine/partido';
+import {
+  aplicarSnapshotPartido,
+  crearSnapshotPartido,
+  espejarSnapshotPartido,
+  sinBordesEntrada,
+} from '../src/engine/sincronizacion';
 import type {
   ConfigSalaP2P,
   GameInputState,
@@ -664,5 +670,89 @@ describe('Cliente P2P sin WebRTC disponible', () => {
       }
       expect(globalThis.RTCPeerConnection).toBe(original);
     }
+  });
+});
+
+describe('Sincronización de partido P2P', () => {
+  function makeConfig(): MatchConfig {
+    const p = QUICK_MATCH_PRESETS[0]!;
+    const base = {
+      country: 'ESP',
+      doublesSide: 'deuce' as const,
+      style: 'equilibrado' as const,
+      favSurface: 'dura' as const,
+      shirt: '#d6fe00',
+      shorts: '#000',
+      pelo: '#000',
+      piel: '#d9a77e',
+      stats: { ...p.stats },
+      difficulty: 'pro' as const,
+    };
+    return {
+      context: 'multijugador',
+      matchSeed: 1,
+      mode: 'singles',
+      surface: 'dura',
+      difficulty: 'pro',
+      format: { ...MATCH_FORMATS.pro },
+      actors: [
+        { ...base, id: 'host', name: 'HOST', team: 0, controller: 'human' },
+        { ...base, id: 'invitado', name: 'INVITADO', team: 1, controller: 'human' },
+      ],
+    };
+  }
+
+  it('espeja un snapshot 180° invirtiendo posiciones y efecto lateral', () => {
+    const snapshot = makeSnapshot();
+    snapshot.pelota.x = 3;
+    snapshot.pelota.y = 6;
+    snapshot.pelota.spinX = 0.8;
+    const espejado = espejarSnapshotPartido(snapshot);
+    expect(espejado.pelota.x).toBe(-3);
+    expect(espejado.pelota.y).toBe(-6);
+    expect(espejado.pelota.spinX).toBe(-0.8);
+    // El marcador (puntos/sets) no es espacial: se conserva.
+    expect(espejado.marcador.points).toEqual(snapshot.marcador.points);
+  });
+
+  it('aplica un snapshot con interpolación al 50% entre el anterior y el actual', () => {
+    const match = new TennisMatch(makeConfig());
+    const antes = makeSnapshot();
+    antes.pelota.x = 0;
+    const ahora = makeSnapshot();
+    ahora.pelota.x = 10;
+    aplicarSnapshotPartido(match, ahora, antes, 0.5);
+    expect(match.ball.x).toBeCloseTo(5, 5);
+    expect(match.phase).toBe(ahora.fase);
+  });
+
+  it('sinBordesEntrada limpia flancos pero conserva los estados mantenidos', () => {
+    const entrada: GameInputState = makeInput({
+      flatHeld: true,
+      sprint: true,
+      flatReleased: true,
+      specialPressed: true,
+      moveX: 0.7,
+    });
+    const sinBordes = sinBordesEntrada(entrada);
+    expect(sinBordes.flatHeld).toBe(true);
+    expect(sinBordes.sprint).toBe(true);
+    expect(sinBordes.flatReleased).toBe(false);
+    expect(sinBordes.specialPressed).toBe(false);
+    expect(sinBordes.moveX).toBe(0.7);
+  });
+
+  it('crea un snapshot serializable que supera la validación del protocolo', () => {
+    const match = new TennisMatch(makeConfig());
+    const snapshot = crearSnapshotPartido(match, []);
+    const mensaje: MensajeRed = {
+      tipo: 'estado_partido',
+      secuencia: 1,
+      tiempo: Date.now(),
+      estado: snapshot,
+    };
+    expect(validarMensajeRed(mensaje)).toBe(true);
+    // Y el espejado también sigue siendo válido (lo que recibe el Invitado).
+    expect(validarMensajeRed({ ...mensaje, estado: espejarSnapshotPartido(snapshot) })).toBe(true);
   });
 });

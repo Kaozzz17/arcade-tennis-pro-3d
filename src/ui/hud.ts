@@ -406,7 +406,7 @@ export class MatchHUD {
       this.floatRingDot.setAttribute('cy', String(50 + Math.sin(angulo) * 39));
       this.floatRingLabel.textContent = d.label;
       const qInfo = CALIDADES_RING[d.quality] ?? CALIDADES_RING.perfecto;
-      const esperandoLanzamiento = d.label.includes('LANZAR');
+      const esperandoLanzamiento = d.label.includes('MANTÉN');
       this.floatRingQuality.textContent = esperandoLanzamiento ? 'LISTO' : qInfo.texto;
       this.floatWrap.dataset.quality = esperandoLanzamiento ? 'perfecto' : qInfo.clase;
       this.floatWrap.classList.toggle(

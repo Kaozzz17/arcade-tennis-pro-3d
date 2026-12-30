@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { COURT, SURFACES } from '../core/constants';
+import { COURT, SAQUE, SURFACES } from '../core/constants';
 import type { TennisMatch } from '../engine/partido';
 import { formatTennisPoints } from '../engine/partido';
+import { predictBallLanding } from '../engine/physics';
 import type { CameraMode, GraphicsQuality, SurfaceId } from '../types/game';
 import { CourtFX } from './fx';
 import { PlayerRig3D } from './playerRig';
@@ -21,6 +22,12 @@ export class Renderer3D {
   private readonly ballTexture: THREE.CanvasTexture;
   private readonly serveRing: THREE.Mesh;
   private readonly serveRingMat: THREE.MeshBasicMaterial;
+  private readonly serveTarget: THREE.Mesh;
+  private readonly serveTargetMat: THREE.MeshBasicMaterial;
+  private readonly serveFill: THREE.Mesh;
+  private readonly serveFillMat: THREE.MeshBasicMaterial;
+  private readonly landingRing: THREE.Mesh;
+  private readonly landingRingMat: THREE.MeshBasicMaterial;
   private readonly rigs = new Map<string, PlayerRig3D>();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly raycaster = new THREE.Raycaster();
@@ -107,8 +114,8 @@ export class Renderer3D {
     this.ballShadow.position.y = 0.025;
     this.scene.add(this.ballShadow);
 
-    // Anillo de saque estilo Tiebreak: se cierra sobre la bola durante el
-    // lanzamiento y se tiñe de verde en la zona óptima, dorado cerca y rojo fuera.
+    // --- Saque estilo Tiebreak: anillo exterior que se cierra hacia el objetivo ---
+    // Anillo móvil (exterior) que se contrae hasta coincidir con el anillo verde.
     this.serveRingMat = new THREE.MeshBasicMaterial({
       color: 0x4ade80,
       transparent: true,
@@ -116,10 +123,49 @@ export class Renderer3D {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.serveRing = new THREE.Mesh(new THREE.RingGeometry(0.72, 1.0, 48), this.serveRingMat);
+    this.serveRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 1.0, 48), this.serveRingMat);
     this.serveRing.rotation.x = -Math.PI / 2;
     this.serveRing.visible = false;
     this.scene.add(this.serveRing);
+
+    // Relleno translúcido del anillo móvil para que se lea de un vistazo.
+    this.serveFillMat = new THREE.MeshBasicMaterial({
+      color: 0x4ade80,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.serveFill = new THREE.Mesh(new THREE.CircleGeometry(1, 48), this.serveFillMat);
+    this.serveFill.rotation.x = -Math.PI / 2;
+    this.serveFill.visible = false;
+    this.scene.add(this.serveFill);
+
+    // Anillo objetivo verde: el punto al que debe cerrarse el anillo móvil.
+    this.serveTargetMat = new THREE.MeshBasicMaterial({
+      color: 0x4ade80,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.serveTarget = new THREE.Mesh(new THREE.RingGeometry(0.88, 1.0, 48), this.serveTargetMat);
+    this.serveTarget.rotation.x = -Math.PI / 2;
+    this.serveTarget.visible = false;
+    this.scene.add(this.serveTarget);
+
+    // Marcador de aterrizaje: dónde botará la bola (ayuda a leer el punto).
+    this.landingRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.landingRing = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 32), this.landingRingMat);
+    this.landingRing.rotation.x = -Math.PI / 2;
+    this.landingRing.visible = false;
+    this.scene.add(this.landingRing);
 
     this.initWebGL();
   }
@@ -277,23 +323,56 @@ export class Renderer3D {
     const shScale = Math.max(0.45, 1.15 - match.ball.z * 0.14);
     this.ballShadow.scale.setScalar(shScale);
 
-    // Anillo de saque: se contrae conforme la bola se aproxima al punto óptimo.
-    const sirviendo = match.phase === 'serving' && match.serveTossActive;
+    // Anillo de saque: el anillo exterior se cierra hacia el objetivo verde y
+    // se abre de nuevo si sueltas demasiado tarde. Solo se muestra si saca un humano.
+    const sacaHumano = match.phase === 'serving' && match.getServerActor().controller === 'human';
+    const esperandoSaque = sacaHumano && !match.serveTossActive;
+    const sirviendo = sacaHumano && match.serveTossActive;
+    const altoAnillo = SAQUE.ALTURA_APEX;
+
+    this.serveRing.visible = sirviendo;
+    this.serveFill.visible = sirviendo;
+    this.serveTarget.visible = sirviendo || esperandoSaque;
+
+    if (sirviendo || esperandoSaque) {
+      const cx = match.ball.x;
+      const cy = match.ball.y;
+      this.serveRing.position.set(cx, altoAnillo, cy);
+      this.serveFill.position.set(cx, altoAnillo - 0.01, cy);
+      this.serveTarget.position.set(cx, altoAnillo, cy);
+    }
+
     if (sirviendo) {
-      const cursor = match.timingHud.cursor;
-      const distOptimo = Math.abs(cursor - 0.5);
-      const cierre = 0.55 + distOptimo * 3.4;
-      this.serveRing.visible = true;
-      this.serveRing.position.set(match.ball.x, 0.05, match.ball.y);
-      this.serveRing.scale.setScalar(Math.max(0.3, cierre));
-      this.serveRing.rotation.z += dt * 1.1;
+      const dev = Math.abs(match.timingHud.cursor - 0.5) * 2; // 0 = perfecto, 1 = extremos
+      const objetivo = 0.9;
+      const externo = 3.4;
+      const radio = objetivo + dev * (externo - objetivo);
       const q = match.timingHud.quality;
-      this.serveRingMat.color.setHex(
-        q === 'perfecto' ? 0x4ade80 : q === 'temprano' || q === 'tarde' ? 0xfacc15 : 0xff4d4d,
-      );
-      this.serveRingMat.opacity = 0.85;
+      const color =
+        q === 'perfecto' ? 0x4ade80 : q === 'temprano' || q === 'tarde' ? 0xfacc15 : 0xff4d4d;
+      this.serveRing.scale.setScalar(radio);
+      this.serveFill.scale.setScalar(radio * 0.82);
+      this.serveRingMat.color.setHex(color);
+      this.serveFillMat.color.setHex(color);
+      this.serveRingMat.opacity = 0.95;
+      this.serveFillMat.opacity = q === 'perfecto' ? 0.34 : 0.16;
+      this.serveTargetMat.opacity = 0.5 + Math.sin(this.timeSec * 7) * 0.2;
+    }
+
+    // Marcador de aterrizaje: punto estimado del próximo bote.
+    if (match.ball.inPlay && !match.hawkeye.active && !isHeroMenu) {
+      const pred = predictBallLanding(match.ball, match.config.surface);
+      if (!pred.hitNet) {
+        this.landingRing.visible = true;
+        this.landingRing.position.set(pred.bounceX, 0.045, pred.bounceY);
+        const pulso = 1 + Math.sin(this.timeSec * 8) * 0.12;
+        this.landingRing.scale.setScalar(pulso);
+        this.landingRingMat.opacity = 0.5;
+      } else {
+        this.landingRing.visible = false;
+      }
     } else {
-      this.serveRing.visible = false;
+      this.landingRing.visible = false;
     }
 
     const [p0Pts, p1Pts] = formatTennisPoints(

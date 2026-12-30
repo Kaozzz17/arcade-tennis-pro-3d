@@ -537,17 +537,14 @@ export class TennisMatch {
     if (server.controller === 'human') {
       const control = server.team === 0 ? input : inputRemoto;
       if (!control) return;
+
       // Dirección del saque: izquierda/derecha dentro del cuadro de servicio
       this.serveAimOffset = clamp(
         this.serveAimOffset + control.moveX * dt * SAQUE.VELOCIDAD_AIM,
         -SAQUE.LIMITE_AIM,
         SAQUE.LIMITE_AIM,
       );
-      this.ball.x = server.x + (server.team === 0 ? 0.35 : -0.35);
-      this.ball.y = server.y - (server.team === 0 ? 0.32 : -0.32);
 
-      const shotPressed =
-        control.flatPressed || control.topspinPressed || control.lobPressed || control.slicePressed;
       const ventana = ventanaTimingPorEstamina(
         server.stamina,
         SAQUE.RADIO_PERFECTO,
@@ -555,6 +552,9 @@ export class TennisMatch {
       );
 
       if (!this.serveTossActive) {
+        // Reposo: la bola espera en la mano y se apunta antes de lanzar.
+        this.ball.x = server.x + (server.team === 0 ? 0.35 : -0.35);
+        this.ball.y = server.y - (server.team === 0 ? 0.32 : -0.32);
         this.ball.z = SAQUE.ALTURA_MANO;
         this.serveTossTime = 0;
         this.timingHud.visible = true;
@@ -565,24 +565,26 @@ export class TennisMatch {
         this.timingHud.goodStart = 0.5 - ventana.radioBueno * 0.5;
         this.timingHud.goodEnd = 0.5 + ventana.radioBueno * 0.5;
         this.timingHud.label = this.ball.isSecondServe
-          ? '2º SAQUE · PULSA PARA LANZAR'
-          : '1º SAQUE · PULSA PARA LANZAR';
+          ? '2º SAQUE · MANTÉN Y SUELTA EN VERDE'
+          : '1º SAQUE · MANTÉN Y SUELTA EN VERDE';
 
-        // Paso 1: pulsar un botón de golpeo inicia el lanzamiento
-        if (shotPressed) {
+        // Paso 1: MANTENER cualquier botón de golpeo inicia el lanzamiento.
+        const manteniendo =
+          control.flatHeld || control.topspinHeld || control.sliceHeld || control.lobHeld;
+        if (manteniendo) {
           this.serveTossActive = true;
           this.serveTossTime = 0;
         }
         return;
       }
 
-      // Paso 2: la bola sube y baja; golpear cerca del ápex da el timing óptimo
+      // Paso 2: la bola sube y baja; SOLTAR cerca del ápice da el timing óptimo.
       this.serveTossTime += dt;
       const t = this.serveTossTime;
       const gToss =
         (2 * (SAQUE.ALTURA_APEX - SAQUE.ALTURA_MANO)) / (SAQUE.TIEMPO_APEX * SAQUE.TIEMPO_APEX);
       this.ball.z = Math.max(
-        SAQUE.ALTURA_MANO * 0.7,
+        SAQUE.ALTURA_MANO * 0.75,
         SAQUE.ALTURA_MANO + gToss * SAQUE.TIEMPO_APEX * t - 0.5 * gToss * t * t,
       );
 
@@ -601,32 +603,35 @@ export class TennisMatch {
       this.timingHud.goodStart = 0.5 - ventana.radioBueno * 0.5;
       this.timingHud.goodEnd = 0.5 + ventana.radioBueno * 0.5;
       this.timingHud.label = this.ball.isSecondServe
-        ? '2º SAQUE · GOLPEA EL CÍRCULO'
-        : '1º SAQUE · GOLPEA EL CÍRCULO';
+        ? '2º SAQUE · SUELTA EN VERDE'
+        : '1º SAQUE · SUELTA EN VERDE';
 
-      if (shotPressed) {
-        let serveType: ShotType = 'flat';
-        if (control.flatPressed) serveType = 'flat';
-        else if (control.topspinPressed) serveType = 'topspin';
-        else if (control.slicePressed || control.lobPressed) serveType = 'slice';
-        const evaluacion = evaluarTiming(
-          valor,
-          server.stamina,
-          SAQUE.RADIO_PERFECTO,
-          SAQUE.RADIO_BUENO,
-        );
+      // El efecto lo decide el botón que se suelta: K = liftado, S+K = cortado, resto plano.
+      const soltado =
+        control.flatReleased ||
+        control.topspinReleased ||
+        control.sliceReleased ||
+        control.lobReleased;
+      if (soltado) {
+        const serveType: ShotType = control.topspinReleased
+          ? 'topspin'
+          : control.sliceReleased || control.lobReleased
+            ? 'slice'
+            : 'flat';
         this.serveTossActive = false;
         this.serveTossTime = 0;
-        this.executeServe(server, serveType, evaluacion.calidad, evaluacion.valorNormalizado);
+        this.executeServe(server, serveType, vistaTiming.calidad, valor);
         return;
       }
 
       if (t > SAQUE.DURACION_MAX_TOSQUISTA) {
-        // Lanzamiento abandonado: se repite sin penalización
+        // Lanzamiento perdido por no soltar a tiempo: cuenta como falta.
         this.serveTossActive = false;
         this.serveTossTime = 0;
         this.ball.z = SAQUE.ALTURA_MANO;
         this.timingHud.visible = false;
+        this.emit({ type: 'call', label: 'LANZAMIENTO PERDIDO', sub: 'Suelta antes de que caiga' });
+        this.handleServeFault(false);
       }
     } else {
       this.timingHud.visible = false;
