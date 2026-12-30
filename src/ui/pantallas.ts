@@ -1504,6 +1504,8 @@ export class ScreenManager {
     const conectando = red.estado === 'conectando';
     const conectado = red.estado === 'conectado';
     const enCurso = generando || esperando || conectando || conectado;
+    // Mientras espera la respuesta del Invitado, el Host debe poder pegarla.
+    const bloqueoRespuesta = generando || conectando || conectado;
     const nombre = escaparHtml(d.nombreLocal);
     const codigoInvitacion = red.codigoInvitacion;
     const codigoRespuesta = d.codigoRespuesta;
@@ -1567,8 +1569,8 @@ export class ScreenManager {
                 </div>
                 <div class="field">
                   <label>2 · Respuesta del Invitado (pégala aquí)</label>
-                  <textarea class="input code-box" data-ref="mpCodigoRespuesta" rows="4" placeholder="Pega aquí el código de respuesta del Invitado" ${enCurso ? 'disabled' : ''}>${escaparHtml(codigoRespuesta)}</textarea>
-                  <button type="button" class="btn btn-cyan" data-action="mpConectar" ${!codigoInvitacion || !codigoRespuesta.trim() || enCurso ? 'disabled' : ''}>Conectar con el Invitado</button>
+                  <textarea class="input code-box" data-ref="mpCodigoRespuesta" rows="4" placeholder="Pega aquí el código de respuesta del Invitado" ${bloqueoRespuesta ? 'disabled' : ''}>${escaparHtml(codigoRespuesta)}</textarea>
+                  <button type="button" class="btn btn-cyan" data-action="mpConectar" ${!codigoInvitacion || !codigoRespuesta.trim() || bloqueoRespuesta ? 'disabled' : ''}>Conectar con el Invitado</button>
                 </div>
                 <div class="inline-note">Cuando ambos códigos se intercambien, la conexión directa se abrirá y pasarás automáticamente a la sala de espera.</div>
               </div>
@@ -1605,7 +1607,7 @@ export class ScreenManager {
       const valor = (e.target as HTMLTextAreaElement).value;
       actions.setMpDraft({ codigoRespuesta: valor });
       const btn = this.root.querySelector<HTMLButtonElement>('[data-action="mpConectar"]');
-      if (btn) btn.disabled = !red.codigoInvitacion || !valor.trim() || enCurso;
+      if (btn) btn.disabled = !red.codigoInvitacion || !valor.trim() || bloqueoRespuesta;
     });
     this.root.querySelector('[data-action="mpConectar"]')?.addEventListener('click', () => {
       actions.conectarRespuestaHost();
