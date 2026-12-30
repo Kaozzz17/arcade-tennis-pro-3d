@@ -21,20 +21,22 @@ export class PlayerRig3D {
   constructor(actor: ActorState) {
     this.actorId = actor.id;
 
-    const flat = { flatShading: true, roughness: 1, metalness: 0 };
-    this.shirtMat = new THREE.MeshStandardMaterial({ color: actor.shirt, ...flat });
-    this.shortsMat = new THREE.MeshStandardMaterial({ color: actor.shorts, ...flat });
-    this.hairMat = new THREE.MeshStandardMaterial({ color: actor.pelo, ...flat });
-    this.skinMat = new THREE.MeshStandardMaterial({ color: actor.piel, ...flat });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, ...flat });
+    const ropa = { roughness: 0.72, metalness: 0.02 };
+    const piel = { roughness: 0.86, metalness: 0 };
+    this.shirtMat = new THREE.MeshStandardMaterial({ color: actor.shirt, ...ropa });
+    this.shortsMat = new THREE.MeshStandardMaterial({ color: actor.shorts, ...ropa });
+    this.hairMat = new THREE.MeshStandardMaterial({ color: actor.pelo, ...piel });
+    this.skinMat = new THREE.MeshStandardMaterial({ color: actor.piel, ...piel });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xe9eeeb, roughness: 0.54 });
+    const suelaMat = new THREE.MeshStandardMaterial({ color: 0x182226, roughness: 0.85 });
 
-    // Contact shadow (square voxel footprint)
+    // Sombra circular suave de contacto.
     this.shadowBlob = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.95, 0.95),
+      new THREE.CircleGeometry(0.48, 28),
       new THREE.MeshBasicMaterial({
-        color: 0x000000,
+        color: 0x07100d,
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.34,
         depthWrite: false,
       }),
     );
@@ -42,9 +44,8 @@ export class PlayerRig3D {
     this.shadowBlob.position.y = 0.02;
     this.group.add(this.shadowBlob);
 
-    // Charge aura ring (Virtua Tennis "Charge Early") — square outline
-    const ringGeo = new THREE.RingGeometry(0.48, 0.62, 4);
-    ringGeo.rotateZ(Math.PI / 4);
+    // Aura fina y circular para carga de golpe.
+    const ringGeo = new THREE.RingGeometry(0.48, 0.54, 48);
     this.chargeRing = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({
@@ -59,106 +60,121 @@ export class PlayerRig3D {
     this.chargeRing.position.y = 0.04;
     this.group.add(this.chargeRing);
 
-    // Legs (blocky)
-    const legGeo = new THREE.BoxGeometry(0.17, 0.56, 0.17);
+    // Piernas articuladas con silueta curva y zapatillas con suela separada.
+    const legGeo = new THREE.CapsuleGeometry(0.085, 0.34, 4, 8);
     const lLeg = new THREE.Mesh(legGeo, this.skinMat);
-    lLeg.position.y = -0.35;
+    lLeg.position.y = -0.31;
     lLeg.castShadow = true;
-    const lShoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.1, 0.3), shoeMat);
-    lShoe.position.set(0, -0.68, 0.06);
-    this.leftLegPivot.add(lLeg, lShoe);
+    const lShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.19, 3, 8), shoeMat);
+    lShoe.rotation.x = Math.PI / 2;
+    lShoe.position.set(0, -0.57, 0.13);
+    const lSole = new THREE.Mesh(new THREE.CapsuleGeometry(0.092, 0.19, 3, 8), suelaMat);
+    lSole.rotation.x = Math.PI / 2;
+    lSole.position.set(0, -0.615, 0.13);
+    this.leftLegPivot.add(lLeg, lShoe, lSole);
     this.leftLegPivot.position.set(-0.15, 0.76, 0);
 
     const rLeg = new THREE.Mesh(legGeo, this.skinMat);
-    rLeg.position.y = -0.35;
+    rLeg.position.y = -0.31;
     rLeg.castShadow = true;
-    const rShoe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.1, 0.3), shoeMat);
-    rShoe.position.set(0, -0.68, 0.06);
-    this.rightLegPivot.add(rLeg, rShoe);
+    const rShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.19, 3, 8), shoeMat);
+    rShoe.rotation.x = Math.PI / 2;
+    rShoe.position.set(0, -0.57, 0.13);
+    const rSole = new THREE.Mesh(new THREE.CapsuleGeometry(0.092, 0.19, 3, 8), suelaMat);
+    rSole.rotation.x = Math.PI / 2;
+    rSole.position.set(0, -0.615, 0.13);
+    this.rightLegPivot.add(rLeg, rShoe, rSole);
     this.rightLegPivot.position.set(0.15, 0.76, 0);
     this.group.add(this.leftLegPivot, this.rightLegPivot);
 
-    // Shorts
-    const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.28, 0.3), this.shortsMat);
-    shorts.position.y = 0.82;
+    // Pantalón y torso con volúmenes orgánicos de atleta estilizado.
+    const shorts = new THREE.Mesh(new THREE.CapsuleGeometry(0.23, 0.12, 4, 10), this.shortsMat);
+    shorts.scale.set(1, 0.68, 0.76);
+    shorts.position.y = 0.87;
     shorts.castShadow = true;
     this.group.add(shorts);
 
-    // Torso (voxel block)
-    this.torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.26), this.shirtMat);
-    this.torso.position.y = 1.24;
+    this.torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.235, 0.34, 5, 10), this.shirtMat);
+    this.torso.scale.z = 0.76;
+    this.torso.position.y = 1.28;
     this.torso.castShadow = true;
     this.group.add(this.torso);
 
-    // Head + hair cap + headband (all cubes)
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), this.skinMat);
+    // Rostro, cabello y cinta con geometrías suaves.
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), this.skinMat);
     head.castShadow = true;
-    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.36), this.hairMat);
-    hair.position.y = 0.15;
-    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.08), this.hairMat);
-    hairBack.position.set(0, 0.06, -0.16);
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.176, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      this.hairMat,
+    );
+    hair.position.y = 0.04;
+    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 10), this.hairMat);
+    hair.scale.set(1, 0.75, 1);
+    hairBack.position.set(0, -0.025, -0.035);
     const band = new THREE.Mesh(
-      new THREE.BoxGeometry(0.375, 0.055, 0.375),
+      new THREE.TorusGeometry(0.164, 0.018, 6, 20),
       new THREE.MeshBasicMaterial({ color: actor.team === 0 ? 0xd6fe00 : 0xff4d4d }),
     );
-    band.position.y = 0.07;
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.065;
     this.headGroup.add(hairBack, head, hair, band);
-    this.headGroup.position.y = 1.72;
+    this.headGroup.position.y = 1.78;
     this.group.add(this.headGroup);
 
-    // Left arm (blocky)
-    const armGeo = new THREE.BoxGeometry(0.13, 0.5, 0.13);
+    // Brazos con volumen cilíndrico articulado.
+    const armGeo = new THREE.CapsuleGeometry(0.065, 0.34, 4, 8);
     const lArm = new THREE.Mesh(armGeo, this.skinMat);
-    lArm.position.y = -0.25;
+    lArm.position.y = -0.19;
     lArm.castShadow = true;
     this.leftArmPivot.add(lArm);
-    this.leftArmPivot.position.set(-0.29, 1.46, 0);
+    this.leftArmPivot.position.set(-0.29, 1.48, 0);
     this.group.add(this.leftArmPivot);
 
-    // Right arm + square voxel racket
+    // Brazo dominante y raqueta ovalada con cuerdas.
     const rArm = new THREE.Mesh(armGeo, this.skinMat);
-    rArm.position.y = -0.25;
+    rArm.position.y = -0.19;
     rArm.castShadow = true;
     const racket = new THREE.Group();
     const handle = new THREE.Mesh(
-      new THREE.BoxGeometry(0.055, 0.42, 0.055),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, ...flat }),
+      new THREE.CylinderGeometry(0.023, 0.028, 0.42, 8),
+      new THREE.MeshStandardMaterial({ color: 0x182429, roughness: 0.7 }),
     );
     handle.position.y = 0.2;
     const frameMat = new THREE.MeshStandardMaterial({
       color: actor.team === 0 ? 0xd6fe00 : 0x38bdf8,
-      ...flat,
+      roughness: 0.46,
+      metalness: 0.22,
     });
-    const frameW = 0.34;
-    const frameH = 0.4;
-    const bar = 0.05;
-    const frameY = 0.58;
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(frameW, bar, 0.055), frameMat);
-    topBar.position.set(0, frameY + frameH / 2 - bar / 2, 0);
-    const bottomBar = new THREE.Mesh(new THREE.BoxGeometry(frameW, bar, 0.055), frameMat);
-    bottomBar.position.set(0, frameY - frameH / 2 + bar / 2, 0);
-    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(bar, frameH - bar * 2, 0.055), frameMat);
-    leftBar.position.set(-frameW / 2 + bar / 2, frameY, 0);
-    const rightBar = new THREE.Mesh(
-      new THREE.BoxGeometry(bar, frameH - bar * 2, 0.055),
-      frameMat,
+    const marco = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.025, 8, 28), frameMat);
+    marco.scale.set(0.78, 1.18, 1);
+    marco.position.y = 0.58;
+    const puntosCuerda: THREE.Vector3[] = [];
+    for (let i = -3; i <= 3; i += 1) {
+      const x = i * 0.045;
+      const semiAlto = 0.19 * Math.sqrt(Math.max(0, 1 - (x * x) / 0.032));
+      puntosCuerda.push(
+        new THREE.Vector3(x, 0.58 - semiAlto, 0.008),
+        new THREE.Vector3(x, 0.58 + semiAlto, 0.008),
+      );
+    }
+    for (let i = -4; i <= 4; i += 1) {
+      const y = 0.58 + i * 0.04;
+      const semiAncho = 0.15 * Math.sqrt(Math.max(0, 1 - ((y - 0.58) ** 2) / 0.052));
+      puntosCuerda.push(
+        new THREE.Vector3(-semiAncho, y, 0.009),
+        new THREE.Vector3(semiAncho, y, 0.009),
+      );
+    }
+    const cuerdasGeo = new THREE.BufferGeometry().setFromPoints(puntosCuerda);
+    const cuerdas = new THREE.LineSegments(
+      cuerdasGeo,
+      new THREE.LineBasicMaterial({ color: 0xeaf0ed, transparent: true, opacity: 0.64 }),
     );
-    rightBar.position.set(frameW / 2 - bar / 2, frameY, 0);
-    const strings = new THREE.Mesh(
-      new THREE.PlaneGeometry(frameW - bar * 2, frameH - bar * 2),
-      new THREE.MeshBasicMaterial({
-        color: 0xf8fafc,
-        transparent: true,
-        opacity: 0.35,
-        side: THREE.DoubleSide,
-      }),
-    );
-    strings.position.y = frameY;
-    racket.add(handle, strings, topBar, bottomBar, leftBar, rightBar);
+    racket.add(handle, marco, cuerdas);
     racket.position.set(0, -0.45, 0.05);
     racket.rotation.x = Math.PI * 0.42;
     this.rightArmPivot.add(rArm, racket);
-    this.rightArmPivot.position.set(0.29, 1.46, 0);
+    this.rightArmPivot.position.set(0.29, 1.48, 0);
     this.group.add(this.rightArmPivot);
   }
 

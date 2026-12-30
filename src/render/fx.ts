@@ -22,7 +22,7 @@ export class CourtFX {
   private readonly netGeo: THREE.PlaneGeometry;
   private readonly netBaseY: Float32Array;
   private readonly netTexture: THREE.CanvasTexture;
-  private readonly trailGeo: THREE.BoxGeometry;
+  private readonly trailGeo: THREE.BufferGeometry;
   private readonly trailMat: THREE.MeshBasicMaterial;
   private readonly trailMesh: THREE.InstancedMesh;
   private readonly trailDummy = new THREE.Object3D();
@@ -34,7 +34,7 @@ export class CourtFX {
   private readonly trailMax = 24;
   private readonly marksGroup = new THREE.Group();
   private readonly markMeshPool: THREE.Mesh[] = [];
-  private readonly particleGeo: THREE.BoxGeometry;
+  private readonly particleGeo: THREE.BufferGeometry;
   private readonly particleMesh: THREE.InstancedMesh;
   private readonly particleDummy = new THREE.Object3D();
   private readonly particleColor = new THREE.Color();
@@ -45,9 +45,9 @@ export class CourtFX {
   private readonly hawkeyeDot: THREE.Mesh;
 
   constructor() {
-    // Catenary 3D net mesh (same displacement grid, pixel-art texture)
+    // Malla de red con curvatura tensada y textura procedural de alta resolución.
     const netWidth = (COURT.DOUBLES_HALF_X + 0.48) * 2;
-    this.netGeo = new THREE.PlaneGeometry(netWidth, COURT.NET_HEIGHT_POST, 32, 6);
+    this.netGeo = new THREE.PlaneGeometry(netWidth, COURT.NET_HEIGHT_POST, 64, 12);
     this.netTexture = createNetTexture();
     const pos = this.netGeo.attributes.position as THREE.BufferAttribute;
     this.netBaseY = new Float32Array(pos.count);
@@ -71,16 +71,15 @@ export class CourtFX {
       transparent: true,
       alphaTest: 0.08,
       side: THREE.DoubleSide,
-      roughness: 1,
+      roughness: 0.88,
       metalness: 0,
-      flatShading: true,
     });
     const netMesh = new THREE.Mesh(this.netGeo, netMat);
     netMesh.castShadow = true;
     this.root.add(netMesh);
 
-    // Ball trail (pool of voxel cubes instead of a soft line)
-    this.trailGeo = new THREE.BoxGeometry(0.13, 0.13, 0.13);
+    // Estela de partículas redondas con degradado según velocidad y efecto.
+    this.trailGeo = new THREE.SphereGeometry(0.085, 10, 8);
     this.trailMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -119,8 +118,8 @@ export class CourtFX {
       this.marksGroup.add(mesh);
     }
 
-    // Particle pool (instanced voxel cubes for dust & sparks)
-    this.particleGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+    // Partículas de polvo y destello con facetas suaves, agrupadas por instancias.
+    this.particleGeo = new THREE.IcosahedronGeometry(0.085, 0);
     const pMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,

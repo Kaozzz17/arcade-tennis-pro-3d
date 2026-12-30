@@ -322,8 +322,8 @@ export class MatchHUD {
 
     const camLabel: Record<CameraMode, string> = {
       pro: 'Broadcast',
-      broadcast: 'Táctica',
-      low: 'Cercana',
+      broadcast: 'Alta',
+      low: 'Dinámica',
     };
     this.chalBtn.textContent = `${mandoConectado ? 'R3' : 'C'} · Retar`;
     this.camBtn.textContent = `${mandoConectado ? 'L3' : 'V'} · ${camLabel[opts.camera]}`;

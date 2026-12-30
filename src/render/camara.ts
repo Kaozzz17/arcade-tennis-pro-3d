@@ -8,10 +8,10 @@ import type { CameraMode } from '../types/game';
  */
 export class CamaraPartido {
   private readonly camara: THREE.PerspectiveCamera;
-  private readonly posicionObjetivo = new THREE.Vector3(0, 14, 34);
-  private readonly miradaObjetivo = new THREE.Vector3(0, 0.3, -1);
-  private readonly posicionSuave = new THREE.Vector3(0, 14, 34);
-  private readonly miradaSuave = new THREE.Vector3(0, 0.3, -1);
+  private readonly posicionObjetivo = new THREE.Vector3(0, 13.1, 34.5);
+  private readonly miradaObjetivo = new THREE.Vector3(0, 1.1, -2);
+  private readonly posicionSuave = new THREE.Vector3(0, 13.1, 34.5);
+  private readonly miradaSuave = new THREE.Vector3(0, 1.1, -2);
   private modo: CameraMode = 'pro';
 
   constructor(camara: THREE.PerspectiveCamera) {
@@ -44,31 +44,32 @@ export class CamaraPartido {
       fov = 38;
     } else if (esMenu) {
       this.posicionObjetivo.set(
-        Math.sin(tiempo * 0.14) * 16,
-        9.2,
-        25 + Math.cos(tiempo * 0.14) * 3,
+        Math.sin(tiempo * 0.11) * 13,
+        10.8,
+        28.5 + Math.cos(tiempo * 0.11) * 2.5,
       );
-      this.miradaObjetivo.set(0, 1, -1.8);
-      fov = 44;
+      this.miradaObjetivo.set(0, 1.2, -2);
+      fov = 45;
     } else if (this.modo === 'broadcast') {
-      // Repetición táctica alta: conserva ambos fondos y deja leer la colocación.
-      this.posicionObjetivo.set(-12, 24, 29);
-      this.miradaObjetivo.set(0, 0, -0.5);
-      fov = 43;
+      // Cámara alta diagonal para leer la táctica y las líneas a la vez.
+      this.posicionObjetivo.set(-15.5, 21, 21);
+      this.miradaObjetivo.set(0, 0.7, -0.2);
+      fov = 47;
     } else if (this.modo === 'low') {
-      this.posicionObjetivo.set(seguimientoX * 0.3, 7.2, 24);
-      this.miradaObjetivo.set(partido.ball.x * 0.18, 1.25, -4);
-      fov = 48;
+      // Cámara dinámica: más baja y con seguimiento moderado del intercambio.
+      this.posicionObjetivo.set(seguimientoX * 0.22, 6.8, 21.5);
+      this.miradaObjetivo.set(partido.ball.x * 0.2, 1.25, -2.8);
+      fov = 46;
     } else {
-      // Plano principal de retransmisión, detrás del fondo y ligeramente ladeado.
+      // Broadcast principal centrado detrás del fondo, con la pista rival despejada.
       const zoomSaque = partido.phase === 'serving' ? 1 : 0;
       this.posicionObjetivo.set(
-        seguimientoX * 0.12 + partido.ball.x * 0.035 + 3.2,
-        14.5 - zoomSaque * 0.7,
-        35 - zoomSaque * 1.8,
+        seguimientoX * 0.1 + partido.ball.x * 0.035 + 1,
+        13.1 - zoomSaque * 0.55,
+        34.5 - zoomSaque * 1.5,
       );
-      this.miradaObjetivo.set(partido.ball.x * 0.08, 0.25, -1.1);
-      fov = 43.5 - zoomSaque * 1.8;
+      this.miradaObjetivo.set(partido.ball.x * 0.08, 1.1, -2);
+      fov = 45 - zoomSaque * 1.6;
     }
 
     const amortiguacion = 1 - Math.exp(-Math.max(0, dt) * 3.6);

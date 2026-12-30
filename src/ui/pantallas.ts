@@ -1317,7 +1317,7 @@ export class ScreenManager {
                   ${(['pro', 'broadcast', 'low'] as CameraMode[])
                     .map(
                       (cam) =>
-                        `<button type="button" class="seg-btn ${st.camera === cam ? 'active' : ''}" data-cam="${cam}">${cam === 'pro' ? 'Broadcast' : cam === 'broadcast' ? 'Táctica alta' : 'Cercana'}</button>`,
+                        `<button type="button" class="seg-btn ${st.camera === cam ? 'active' : ''}" data-cam="${cam}">${cam === 'pro' ? 'Broadcast' : cam === 'broadcast' ? 'Alta' : 'Dinámica'}</button>`,
                     )
                     .join('')}
                 </div>

@@ -8,7 +8,7 @@ import { CamaraPartido } from './camara';
 import { CourtFX } from './fx';
 import { PlayerRig3D } from './playerRig';
 import { StadiumBuilder } from './stadium';
-import { createBallTexture } from './textures';
+import { crearTexturaSombraPelota, createBallTexture } from './textures';
 
 export class Renderer3D {
   private readonly container: HTMLElement;
@@ -22,6 +22,7 @@ export class Renderer3D {
   private readonly ballMesh: THREE.Mesh;
   private readonly ballShadow: THREE.Mesh;
   private readonly ballTexture: THREE.CanvasTexture;
+  private readonly ballShadowTexture: THREE.CanvasTexture;
   private readonly serveRing: THREE.Mesh;
   private readonly serveRingMat: THREE.MeshBasicMaterial;
   private readonly serveTarget: THREE.Mesh;
@@ -46,21 +47,21 @@ export class Renderer3D {
     this.height = container.clientHeight || window.innerHeight;
     this.currentSurface = surface;
 
-    // Vivid arcade backdrop with subtle distance fog (tinted per surface)
-    this.scene.background = new THREE.Color(0x0f1836);
-    this.scene.fog = new THREE.Fog(0x0f1836, 60, 165);
+    // Atmósfera de estadio nocturno cálida, con profundidad sin perder contraste.
+    this.scene.background = new THREE.Color(0x10191d);
+    this.scene.fog = new THREE.Fog(0x10191d, 78, 185);
 
-    this.camera = new THREE.PerspectiveCamera(43.5, this.width / Math.max(1, this.height), 0.2, 190);
-    this.camera.position.set(3.2, 14.5, 35);
+    this.camera = new THREE.PerspectiveCamera(45, this.width / Math.max(1, this.height), 0.2, 190);
+    this.camera.position.set(1, 13.1, 34.5);
     this.camaraPartido = new CamaraPartido(this.camera);
     this.aplicarAmbienteSuperficie(surface);
 
-    // High-contrast arcade lighting (hard shadows, flat materials)
-    const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x2a2350, 1.0);
+    // Iluminación de estadio PBR: relleno ambiental y tres temperaturas de luz.
+    const hemi = new THREE.HemisphereLight(0xdff4f2, 0x344237, 1.35);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff4dc, 2.0);
-    key.position.set(16, 26, 18);
+    const key = new THREE.DirectionalLight(0xfff1d8, 2.15);
+    key.position.set(13, 30, 11);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.near = 4;
@@ -69,16 +70,32 @@ export class Renderer3D {
     key.shadow.camera.right = 24;
     key.shadow.camera.top = 27;
     key.shadow.camera.bottom = -27;
-    key.shadow.bias = -0.0005;
+    key.shadow.bias = -0.00012;
+    key.shadow.normalBias = 0.025;
+    key.shadow.radius = 3.5;
     this.scene.add(key);
 
-    const fill = new THREE.DirectionalLight(0x38bdf8, 0.65);
-    fill.position.set(-18, 12, -10);
+    const fill = new THREE.DirectionalLight(0x9bd6db, 0.72);
+    fill.position.set(-18, 15, -12);
     this.scene.add(fill);
 
-    const rim = new THREE.DirectionalLight(0xd6fe00, 0.5);
-    rim.position.set(0, 10, -24);
+    const rim = new THREE.DirectionalLight(0xffd49a, 0.42);
+    rim.position.set(0, 13, -24);
     this.scene.add(rim);
+
+    // Cuatro focos dirigidos desde las torres, sin mapas de sombra adicionales.
+    const focos = [
+      [-19, 20, -23],
+      [19, 20, -23],
+      [-19, 20, 23],
+      [19, 20, 23],
+    ];
+    for (const [x, y, z] of focos) {
+      const foco = new THREE.SpotLight(0xfff1dc, 14, 92, Math.PI / 5, 0.48, 1.35);
+      foco.position.set(x!, y!, z!);
+      foco.target.position.set(0, 0, 0);
+      this.scene.add(foco, foco.target);
+    }
 
     // Stadium & FX
     this.stadium = new StadiumBuilder(surface);
@@ -86,28 +103,31 @@ export class Renderer3D {
     this.fx = new CourtFX();
     this.scene.add(this.fx.root);
 
-    // Tennis ball (faceted low-poly sphere, always bright) + hard square shadow
+    // Pelota de fieltro con costuras y sombra proyectada de borde suave.
     this.ballTexture = createBallTexture();
     this.ballMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(COURT.BALL_RADIUS * 1.45, 1),
-      new THREE.MeshStandardMaterial({
+      new THREE.SphereGeometry(COURT.BALL_RADIUS * 1.35, 24, 16),
+      new THREE.MeshPhysicalMaterial({
         map: this.ballTexture,
-        emissive: 0xd6fe00,
-        emissiveIntensity: 0.35,
-        roughness: 1,
+        color: 0xf0f6c4,
+        emissive: 0x34420c,
+        emissiveIntensity: 0.18,
+        roughness: 0.76,
         metalness: 0,
-        flatShading: true,
+        clearcoat: 0.08,
       }),
     );
     this.ballMesh.castShadow = true;
     this.scene.add(this.ballMesh);
 
+    this.ballShadowTexture = crearTexturaSombraPelota();
     this.ballShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.2, 32),
+      new THREE.PlaneGeometry(1.3, 1.3),
       new THREE.MeshBasicMaterial({
-        color: 0x000000,
+        color: 0x101819,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.7,
+        map: this.ballShadowTexture,
         depthWrite: false,
       }),
     );
@@ -177,11 +197,13 @@ export class Renderer3D {
         antialias: true,
         powerPreference: 'high-performance',
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
       renderer.setSize(this.width, this.height);
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFShadowMap;
-      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.shadowMap.type = THREE.VSMShadowMap;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.04;
 
       renderer.domElement.addEventListener('webglcontextlost', (e) => {
         e.preventDefault();
@@ -210,7 +232,9 @@ export class Renderer3D {
 
   setQuality(quality: GraphicsQuality): void {
     if (this.renderer) {
-      const pr = quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = window.devicePixelRatio || 1;
+      const pr =
+        quality === 'low' ? 1 : quality === 'medium' ? Math.min(dpr, 1.35) : Math.min(dpr, 1.8);
       this.renderer.setPixelRatio(pr);
       this.renderer.shadowMap.enabled = quality !== 'low';
     }
@@ -222,9 +246,9 @@ export class Renderer3D {
 
   private aplicarAmbienteSuperficie(surface: SurfaceId): void {
     const paletas: Record<SurfaceId, { fondo: number; niebla: number }> = {
-      dura: { fondo: 0x0c1838, niebla: 0x0d1a3a },
-      tierra: { fondo: 0x251426, niebla: 0x24141f },
-      hierba: { fondo: 0x0a2018, niebla: 0x0c241b },
+      dura: { fondo: 0x111b20, niebla: 0x18272b },
+      tierra: { fondo: 0x251a16, niebla: 0x33231c },
+      hierba: { fondo: 0x102017, niebla: 0x183022 },
     };
     const pal = paletas[surface];
     (this.scene.background as THREE.Color).setHex(pal.fondo);
@@ -321,8 +345,10 @@ export class Renderer3D {
     (this.ballMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = isSpecial ? 1.1 : 0.38;
 
     this.ballShadow.position.set(match.ball.x, 0.024, match.ball.y);
-    const shScale = Math.max(0.45, 1.15 - match.ball.z * 0.14);
+    const shScale = 0.82 + Math.min(1, match.ball.z * 0.12);
     this.ballShadow.scale.setScalar(shScale);
+    (this.ballShadow.material as THREE.MeshBasicMaterial).opacity =
+      Math.max(0.18, 0.64 - match.ball.z * 0.11);
 
     // Anillo de saque: el anillo exterior se cierra hacia el objetivo verde y
     // se abre de nuevo si sueltas demasiado tarde. Solo se muestra si saca un humano.
@@ -458,6 +484,7 @@ export class Renderer3D {
     this.stadium.dispose();
     this.fx.dispose();
     this.ballTexture.dispose();
+    this.ballShadowTexture.dispose();
     this.renderer?.dispose();
   }
 }

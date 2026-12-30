@@ -14,12 +14,13 @@ export interface ScoreboardTextureData {
   lastSpeedKmh: number;
 }
 
-/** Textura pixel-art: filtro Nearest y sin mipmaps para un acabado retro nítido. */
-function createPixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+/** Textura procedural con filtrado suave y anisotropía para el ángulo de retransmisión. */
+function crearTexturaProcedural(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -35,144 +36,116 @@ function seededRandom(seed: number): () => number {
 
 export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   const surf = SURFACES[surface];
-  const width = 512;
-  const height = 1024;
+  const width = 1024;
+  const height = 2048;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = true;
 
   const totalX = (COURT.DOUBLES_HALF_X + COURT.RUNOFF_X) * 2;
   const totalY = (COURT.HALF_Y + COURT.RUNOFF_Y) * 2;
 
-  const toPxX = (x: number): number => Math.round(((x + totalX / 2) / totalX) * width);
-  const toPxY = (y: number): number => Math.round(((y + totalY / 2) / totalY) * height);
+  const toPxX = (x: number): number => ((x + totalX / 2) / totalX) * width;
+  const toPxY = (y: number): number => ((y + totalY / 2) / totalY) * height;
 
-  // Outer runoff in pixel blocks with subtle checker texture
-  ctx.fillStyle = surf.outerColor;
+  // Pavimento exterior con variación de luz y grano fino, sin damero pixelado.
+  const colorExterior = ctx.createLinearGradient(0, 0, width, height);
+  colorExterior.addColorStop(0, surf.outerColor);
+  colorExterior.addColorStop(0.52, surface === 'tierra' ? '#783b29' : surface === 'hierba' ? '#17462d' : '#173b61');
+  colorExterior.addColorStop(1, surf.outerColor);
+  ctx.fillStyle = colorExterior;
   ctx.fillRect(0, 0, width, height);
-  for (let gy = 0; gy < height; gy += 16) {
-    for (let gx = 0; gx < width; gx += 16) {
-      if (((gx / 16) + (gy / 16)) % 2 === 0) {
-        ctx.fillStyle = 'rgba(255,255,255,0.035)';
-        ctx.fillRect(gx, gy, 16, 16);
-      }
-    }
+  const granoExterior = seededRandom(2026);
+  for (let i = 0; i < 12000; i += 1) {
+    const claro = granoExterior() > 0.52;
+    ctx.fillStyle = claro ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
+    const tamano = 1 + granoExterior() * 2;
+    ctx.fillRect(granoExterior() * width, granoExterior() * height, tamano, tamano);
   }
 
-  // Playable doubles rectangle
+  // Rectángulo de dobles y zona interior con tonos de torneo.
   const x0 = toPxX(-COURT.DOUBLES_HALF_X);
   const x1 = toPxX(COURT.DOUBLES_HALF_X);
   const y0 = toPxY(-COURT.HALF_Y);
   const y1 = toPxY(COURT.HALF_Y);
-  ctx.fillStyle = surf.courtColor;
+  const colorPista = ctx.createLinearGradient(x0, y0, x1, y1);
+  colorPista.addColorStop(0, surface === 'tierra' ? '#bd6240' : surface === 'hierba' ? '#2b7440' : '#2469b3');
+  colorPista.addColorStop(0.5, surf.courtColor);
+  colorPista.addColorStop(1, surface === 'tierra' ? '#a84e32' : surface === 'hierba' ? '#235f38' : '#1d5b9e');
+  ctx.fillStyle = colorPista;
   ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
 
   // Surface-specific detail
   if (surface === 'hierba') {
-    const stripes = 24;
-    const sh = Math.max(1, Math.round((y1 - y0) / stripes));
+    const stripes = 16;
+    const sh = (y1 - y0) / stripes;
     for (let i = 0; i < stripes; i += 1) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.09)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(210,255,190,0.065)' : 'rgba(0,30,8,0.075)';
       const sy = y0 + i * sh;
       ctx.fillRect(x0, sy, x1 - x0, Math.min(sh, y1 - sy));
     }
     const rand = seededRandom(11);
-    for (let i = 0; i < 2600; i += 1) {
+    for (let i = 0; i < 9000; i += 1) {
       const gx = x0 + Math.floor(rand() * (x1 - x0));
       const gy = y0 + Math.floor(rand() * (y1 - y0));
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(210,255,140,0.22)' : 'rgba(20,70,20,0.22)';
-      ctx.fillRect(gx, gy, 3, 3);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(206,242,160,0.12)' : 'rgba(10,48,20,0.12)';
+      ctx.fillRect(gx, gy, 1 + rand() * 2, 1 + rand() * 3);
     }
-    // Zonas de desgaste en fondos y zona de saque
-    ctx.fillStyle = 'rgba(120,95,50,0.16)';
-    ctx.fillRect(x0, y0, x1 - x0, 18);
-    ctx.fillRect(x0, y1 - 18, x1 - x0, 18);
-    ctx.fillStyle = 'rgba(240,255,220,0.05)';
-    ctx.fillRect(toPxX(-COURT.SINGLES_HALF_X), toPxY(-COURT.SERVICE_Y), toPxX(COURT.SINGLES_HALF_X) - toPxX(-COURT.SINGLES_HALF_X), toPxY(COURT.SERVICE_Y) - toPxY(-COURT.SERVICE_Y));
+    // Desgaste suave en fondos y zona de saque.
+    const xInterior = toPxX(-COURT.SINGLES_HALF_X);
+    const anchoInterior = toPxX(COURT.SINGLES_HALF_X) - xInterior;
+    ctx.fillStyle = 'rgba(170,145,86,0.13)';
+    ctx.fillRect(x0, y0, x1 - x0, 28);
+    ctx.fillRect(x0, y1 - 28, x1 - x0, 28);
+    ctx.fillStyle = 'rgba(240,255,220,0.055)';
+    ctx.fillRect(xInterior, toPxY(-COURT.SERVICE_Y), anchoInterior, toPxY(COURT.SERVICE_Y) - toPxY(-COURT.SERVICE_Y));
   } else if (surface === 'tierra') {
     const grad = ctx.createLinearGradient(0, y0, 0, y1);
-    grad.addColorStop(0, 'rgba(255,170,100,0.10)');
-    grad.addColorStop(0.5, 'rgba(120,40,10,0.06)');
-    grad.addColorStop(1, 'rgba(255,170,100,0.10)');
+    grad.addColorStop(0, 'rgba(255,190,132,0.11)');
+    grad.addColorStop(0.5, 'rgba(110,43,23,0.035)');
+    grad.addColorStop(1, 'rgba(255,190,132,0.11)');
     ctx.fillStyle = grad;
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     const rand = seededRandom(37);
-    for (let i = 0; i < 5200; i += 1) {
+    for (let i = 0; i < 18000; i += 1) {
       const gx = x0 + Math.floor(rand() * (x1 - x0));
       const gy = y0 + Math.floor(rand() * (y1 - y0));
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,196,128,0.24)' : 'rgba(70,24,8,0.22)';
-      ctx.fillRect(gx, gy, 3, 3);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,210,157,0.16)' : 'rgba(76,32,20,0.13)';
+      ctx.fillRect(gx, gy, 1 + rand() * 2, 1 + rand() * 3);
     }
-    // Barrido de rastrillo característico de tierra batida
-    ctx.strokeStyle = 'rgba(255,205,155,0.12)';
-    ctx.lineWidth = 3;
-    for (let i = 1; i <= 6; i += 1) {
+    // Marcas de rastrillo muy finas y desgaste natural, sin círculos decorativos.
+    ctx.strokeStyle = 'rgba(255,218,180,0.10)';
+    ctx.lineWidth = 1;
+    for (let y = y0 + 34; y < y1; y += 86) {
       ctx.beginPath();
-      ctx.ellipse(width / 2, height / 2, 70 + i * 34, 130 + i * 62, 0, 0, Math.PI * 2);
+      ctx.moveTo(x0 + 8, y);
+      ctx.lineTo(x1 - 8, y + Math.sin(y * 0.02) * 2);
       ctx.stroke();
     }
-    // Líneas de cal más claras junto a fondos
-    ctx.fillStyle = 'rgba(255,220,180,0.16)';
-    ctx.fillRect(x0, y0, x1 - x0, 8);
-    ctx.fillRect(x0, y1 - 8, x1 - x0, 8);
+    ctx.fillStyle = 'rgba(255,220,180,0.10)';
+    ctx.fillRect(x0, y0, x1 - x0, 14);
+    ctx.fillRect(x0, y1 - 14, x1 - x0, 14);
   } else {
-    // Hardcourt: damero de bloques + zona interior más clara + logo central
-    for (let gy = y0; gy < y1; gy += 16) {
-      for (let gx = x0; gx < x1; gx += 16) {
-        const col = Math.floor((gx - x0) / 16);
-        const row = Math.floor((gy - y0) / 16);
-        ctx.fillStyle =
-          (col + row) % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(10,25,60,0.10)';
-        ctx.fillRect(gx, gy, Math.min(16, x1 - gx), Math.min(16, y1 - gy));
-      }
-    }
+    // Acrílico duro: zona de individuales ligeramente más clara y desgaste mate.
     const ix0 = toPxX(-COURT.SINGLES_HALF_X);
     const ix1 = toPxX(COURT.SINGLES_HALF_X);
-    ctx.fillStyle = 'rgba(255,255,255,0.055)';
+    ctx.fillStyle = 'rgba(126,190,245,0.095)';
     ctx.fillRect(ix0, y0, ix1 - ix0, y1 - y0);
-    // Círculo y logo de pista
-    ctx.strokeStyle = 'rgba(214,254,0,0.32)';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.ellipse(width / 2, height / 2, 88, 175, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.save();
-    ctx.translate(width / 2, height / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    ctx.font = '800 44px "Arial Black", Impact, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('ARCADE TENNIS PRO', 0, 0);
-    ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    ctx.fillRect(x0, y0 + Math.round((y1 - y0) / 2) - 10, x1 - x0, 20);
+    const granoPista = seededRandom(93);
+    for (let i = 0; i < 11000; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(210,238,255,0.065)' : 'rgba(2,27,64,0.075)';
+      ctx.fillRect(
+        x0 + granoPista() * (x1 - x0),
+        y0 + granoPista() * (y1 - y0),
+        1 + granoPista() * 2,
+        1 + granoPista() * 2,
+      );
+    }
   }
 
-  // Branding lateral en el runoff
-  ctx.save();
-  ctx.translate(toPxX(-COURT.DOUBLES_HALF_X) - 34, height / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.20)';
-  ctx.font = '800 30px "Arial Black", Impact, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('ATP 250 · ARCADE TENNIS PRO 3D', 0, 0);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(toPxX(COURT.DOUBLES_HALF_X) + 34, height / 2);
-  ctx.rotate(Math.PI / 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.20)';
-  ctx.font = '800 30px "Arial Black", Impact, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('ATP 250 · ARCADE TENNIS PRO 3D', 0, 0);
-  ctx.restore();
-
-  // ITF lines as crisp pixel rectangles (same coordinates as COURT constants).
-  // Se dibuja primero una sombra oscura y después la línea clara para un borde nítido.
+  // Líneas reglamentarias de alto contraste con halo de contacto muy discreto.
   const line = (ax: number, ay: number, bx: number, by: number, thickness: number): void => {
     const pax = toPxX(ax);
     const pay = toPxY(ay);
@@ -215,66 +188,88 @@ export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   line(0, -COURT.HALF_Y, 0, -COURT.HALF_Y + 0.42, 5);
   line(0, COURT.HALF_Y, 0, COURT.HALF_Y - 0.42, 5);
 
-  return createPixelTexture(canvas);
+  return crearTexturaProcedural(canvas);
 }
 
 export function createNetTexture(): THREE.CanvasTexture {
-  const width = 64;
-  const height = 32;
+  const width = 256;
+  const height = 128;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, width, height);
 
-  // Pixel mesh grid (1px blocks) with transparent holes
-  ctx.fillStyle = 'rgba(240, 244, 252, 0.95)';
-  for (let x = 2; x < width; x += 4) {
-    ctx.fillRect(x, 5, 1, height - 5);
+  // Malla de nylon fina con nudos densos y cinta superior de doble costura.
+  ctx.fillStyle = 'rgba(239, 244, 242, 0.88)';
+  for (let x = 2; x < width; x += 6) {
+    ctx.fillRect(x, 9, 1, height - 9);
   }
-  for (let y = 8; y < height; y += 3) {
+  for (let y = 12; y < height; y += 6) {
     ctx.fillRect(0, y, width, 1);
   }
 
-  // White top tape with darker under-edge for a crisp, visible cable
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 0, width, 5);
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(0, 5, width, 1);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
-  ctx.fillRect(0, 6, width, 1);
+  ctx.fillStyle = '#f7f8f4';
+  ctx.fillRect(0, 0, width, 8);
+  ctx.fillStyle = '#aab4b1';
+  ctx.fillRect(0, 8, width, 2);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.44)';
+  ctx.fillRect(0, 10, width, 2);
 
-  const tex = createPixelTexture(canvas);
+  const tex = crearTexturaProcedural(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.repeat.set(3, 1);
   return tex;
 }
 
 export function createBallTexture(): THREE.CanvasTexture {
-  const width = 64;
-  const height = 32;
+  const width = 256;
+  const height = 128;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
-  // Base lima muy vivo con damero pixelado
-  for (let y = 0; y < height; y += 2) {
-    for (let x = 0; x < width; x += 2) {
-      const even = ((x / 2) + (y / 2)) % 2 === 0;
-      ctx.fillStyle = even ? '#e2ff2e' : '#cdf400';
-      ctx.fillRect(x, y, 2, 2);
-    }
+  const felt = ctx.createRadialGradient(width * 0.34, height * 0.25, 4, width * 0.5, height * 0.5, width * 0.72);
+  felt.addColorStop(0, '#e8f58b');
+  felt.addColorStop(0.48, '#c6d94d');
+  felt.addColorStop(1, '#82952c');
+  ctx.fillStyle = felt;
+  ctx.fillRect(0, 0, width, height);
+  const pelusa = seededRandom(58);
+  for (let i = 0; i < 3200; i += 1) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(247,255,190,0.12)' : 'rgba(45,63,12,0.1)';
+    ctx.fillRect(pelusa() * width, pelusa() * height, 1, 1);
   }
 
-  // White pixel seam (bloques de 3px) para que la pelota siga siendo inconfundible
-  ctx.fillStyle = '#ffffff';
-  for (let x = 0; x < width; x += 1) {
-    const seamY = 16 - Math.round(Math.sin((x / width) * Math.PI * 2) * 7);
-    ctx.fillRect(x, seamY - 1, 1, 3);
-  }
+  // Costuras curvas dobles, reconocibles sin convertir la pelota en un píxel luminoso.
+  ctx.strokeStyle = 'rgba(255,255,239,0.92)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(width * 0.06, height * 0.2);
+  ctx.bezierCurveTo(width * 0.42, height * 0.68, width * 0.58, height * 0.68, width * 0.94, height * 0.2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(width * 0.06, height * 0.8);
+  ctx.bezierCurveTo(width * 0.42, height * 0.32, width * 0.58, height * 0.32, width * 0.94, height * 0.8);
+  ctx.stroke();
 
-  return createPixelTexture(canvas);
+  return crearTexturaProcedural(canvas);
+}
+
+export function crearTexturaSombraPelota(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const sombra = ctx.createRadialGradient(64, 64, 5, 64, 64, 62);
+  sombra.addColorStop(0, 'rgba(5,12,14,0.68)');
+  sombra.addColorStop(0.38, 'rgba(5,12,14,0.42)');
+  sombra.addColorStop(0.72, 'rgba(5,12,14,0.14)');
+  sombra.addColorStop(1, 'rgba(5,12,14,0)');
+  ctx.fillStyle = sombra;
+  ctx.fillRect(0, 0, 128, 128);
+  return crearTexturaProcedural(canvas);
 }
 
 export function createLedBoardTexture(label: string, accentHex = '#d6fe00'): THREE.CanvasTexture {
@@ -285,30 +280,20 @@ export function createLedBoardTexture(label: string, accentHex = '#d6fe00'): THR
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#070b14';
+  ctx.fillStyle = '#101b1c';
   ctx.fillRect(0, 0, width, height);
-
-  // Subtle LED pixel grid
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  for (let x = 4; x < width; x += 8) {
-    for (let y = 4; y < height; y += 8) {
-      ctx.fillRect(x, y, 1, 1);
-    }
-  }
 
   ctx.fillStyle = accentHex;
   ctx.fillRect(0, 0, width, 3);
   ctx.fillRect(0, height - 3, width, 3);
 
-  ctx.font = '800 30px "Courier New", monospace';
+  ctx.font = '700 18px "Arial", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillText(label, 256, 34);
-  ctx.fillStyle = accentHex;
-  ctx.fillText('ATP PRO 3D', 768, 34);
+  ctx.fillStyle = '#e9efea';
+  ctx.fillText(label.slice(0, 30), 256, 32);
 
-  const tex = createPixelTexture(canvas);
+  const tex = crearTexturaProcedural(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   return tex;
 }
@@ -324,7 +309,7 @@ export class LiveScoreboardTexture {
     this.canvas.width = 512;
     this.canvas.height = 256;
     this.ctx = this.canvas.getContext('2d')!;
-    this.texture = createPixelTexture(this.canvas);
+    this.texture = crearTexturaProcedural(this.canvas);
   }
 
   update(data: ScoreboardTextureData): void {
@@ -333,22 +318,22 @@ export class LiveScoreboardTexture {
     this.lastSignature = sig;
 
     const c = this.ctx;
-    c.imageSmoothingEnabled = false;
-    c.fillStyle = '#05080f';
+    c.imageSmoothingEnabled = true;
+    c.fillStyle = '#10191c';
     c.fillRect(0, 0, 512, 256);
 
-    // Hard pixel frame
-    const border = '#d6fe00';
+    // Marco fino y oscuro con acento de color de torneo.
+    const border = '#3a514a';
     c.fillStyle = border;
-    c.fillRect(4, 4, 504, 4);
-    c.fillRect(4, 248, 504, 4);
-    c.fillRect(4, 4, 4, 248);
-    c.fillRect(504, 4, 4, 248);
+    c.fillRect(4, 4, 504, 2);
+    c.fillRect(4, 250, 504, 2);
+    c.fillRect(4, 4, 2, 248);
+    c.fillRect(506, 4, 2, 248);
 
-    c.fillStyle = '#d6fe00';
+    c.fillStyle = '#243b32';
     c.fillRect(8, 8, 496, 40);
-    c.fillStyle = '#05070c';
-    c.font = '800 22px "Courier New", monospace';
+    c.fillStyle = '#e8eee8';
+    c.font = '700 20px "Arial", sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'middle';
     c.fillText(data.title.slice(0, 26), 18, 29);
@@ -361,38 +346,40 @@ export class LiveScoreboardTexture {
       serving: boolean,
       highlight: boolean,
     ): void => {
-      c.fillStyle = '#24356b';
+      c.fillStyle = '#1b292b';
       c.fillRect(14, y, 484, 74);
-      c.fillStyle = '#0d1730';
+      c.fillStyle = '#172326';
       c.fillRect(17, y + 3, 478, 68);
 
       if (serving) {
         c.fillStyle = '#d6fe00';
-        c.fillRect(28, y + 29, 14, 14);
+        c.beginPath();
+        c.arc(35, y + 36, 6, 0, Math.PI * 2);
+        c.fill();
       }
 
       c.fillStyle = '#f8fafc';
-      c.font = '800 26px "Courier New", monospace';
+      c.font = '700 23px "Arial", sans-serif';
       c.textAlign = 'left';
       c.fillText(name.slice(0, 14), 56, y + 39);
 
-      c.fillStyle = '#a9b6e0';
-      c.font = '800 32px "Courier New", monospace';
+      c.fillStyle = '#aebbb7';
+      c.font = '700 28px "Arial", sans-serif';
       c.textAlign = 'center';
       c.fillText(String(games), 360, y + 39);
 
-      c.fillStyle = highlight ? '#d6fe00' : '#24356b';
+      c.fillStyle = highlight ? '#d6fe00' : '#263638';
       c.fillRect(404, y + 10, 80, 54);
-      c.fillStyle = highlight ? '#05070c' : '#f8fafc';
-      c.font = '800 32px "Courier New", monospace';
+      c.fillStyle = highlight ? '#10191c' : '#f0f3ef';
+      c.font = '700 28px "Arial", sans-serif';
       c.fillText(pts, 444, y + 39);
     };
 
     drawRow(56, data.p0Name, data.p0Games, data.p0Pts, data.serverTeam === 0, true);
     drawRow(140, data.p1Name, data.p1Games, data.p1Pts, data.serverTeam === 1, false);
 
-    c.fillStyle = '#38bdf8';
-    c.font = '700 16px "Courier New", monospace';
+    c.fillStyle = '#a9bbb5';
+    c.font = '600 14px "Arial", sans-serif';
     c.textAlign = 'right';
     c.fillText(data.lastSpeedKmh > 0 ? `SERVE ${data.lastSpeedKmh} KM/H` : 'LIVE STADIUM', 496, 232);
 
