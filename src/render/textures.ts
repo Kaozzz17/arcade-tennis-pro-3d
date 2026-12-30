@@ -171,20 +171,25 @@ export function createCourtTexture(surface: SurfaceId): THREE.CanvasTexture {
   ctx.fillText('ATP 250 · ARCADE TENNIS PRO 3D', 0, 0);
   ctx.restore();
 
-  // ITF lines as crisp pixel rectangles (same coordinates as COURT constants)
-  ctx.fillStyle = surf.lineColor;
+  // ITF lines as crisp pixel rectangles (same coordinates as COURT constants).
+  // Se dibuja primero una sombra oscura y después la línea clara para un borde nítido.
   const line = (ax: number, ay: number, bx: number, by: number, thickness: number): void => {
     const pax = toPxX(ax);
     const pay = toPxY(ay);
     const pbx = toPxX(bx);
     const pby = toPxY(by);
-    if (pay === pby) {
-      const sx = Math.min(pax, pbx);
-      ctx.fillRect(sx, pay - Math.floor(thickness / 2), Math.abs(pbx - pax) + 1, thickness);
-    } else {
-      const sy = Math.min(pay, pby);
-      ctx.fillRect(pax - Math.floor(thickness / 2), sy, thickness, Math.abs(pby - pay) + 1);
-    }
+    const paint = (extra: number, color: string): void => {
+      ctx.fillStyle = color;
+      if (pay === pby) {
+        const sx = Math.min(pax, pbx);
+        ctx.fillRect(sx - extra, pay - Math.floor(thickness / 2) - extra, Math.abs(pbx - pax) + 1 + extra * 2, thickness + extra * 2);
+      } else {
+        const sy = Math.min(pay, pby);
+        ctx.fillRect(pax - Math.floor(thickness / 2) - extra, sy - extra, thickness + extra * 2, Math.abs(pby - pay) + 1 + extra * 2);
+      }
+    };
+    paint(1, 'rgba(0,0,0,0.32)');
+    paint(0, surf.lineColor);
   };
 
   // Baselines
@@ -223,19 +228,21 @@ export function createNetTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, width, height);
 
   // Pixel mesh grid (1px blocks) with transparent holes
-  ctx.fillStyle = 'rgba(235, 240, 248, 0.92)';
+  ctx.fillStyle = 'rgba(240, 244, 252, 0.95)';
   for (let x = 2; x < width; x += 4) {
     ctx.fillRect(x, 5, 1, height - 5);
   }
-  for (let y = 8; y < height; y += 4) {
+  for (let y = 8; y < height; y += 3) {
     ctx.fillRect(0, y, width, 1);
   }
 
-  // White top tape
+  // White top tape with darker under-edge for a crisp, visible cable
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 0, width, 4);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
-  ctx.fillRect(0, 4, width, 1);
+  ctx.fillRect(0, 0, width, 5);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(0, 5, width, 1);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+  ctx.fillRect(0, 6, width, 1);
 
   const tex = createPixelTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;

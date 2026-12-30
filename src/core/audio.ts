@@ -119,8 +119,11 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
     filter.frequency.setValueAtTime(shot === 'special' ? 1900 : 1200, now);
     filter.Q.setValueAtTime(1.4, now);
 
+    // Un golpe fallido suena más apagado; el perfecto, más seco y contundente.
+    const factorCalidad =
+      quality === 'perfecto' ? 1.18 : quality === 'temprano' || quality === 'tarde' ? 1 : 0.72;
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.34 * p, now + 0.004);
+    gain.gain.linearRampToValueAtTime(0.34 * p * factorCalidad, now + 0.004);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
 
     osc.connect(filter);
@@ -173,6 +176,19 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
       cg.connect(this.sfxGain);
       chime.start(now);
       chime.stop(now + 0.19);
+    } else if (quality === 'muy_temprano' || quality === 'muy_tarde') {
+      // "Flub" apagado y disonante para un fallo de timing claro.
+      const off = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      off.type = 'sawtooth';
+      off.frequency.setValueAtTime(165, now);
+      off.frequency.exponentialRampToValueAtTime(72, now + 0.14);
+      og.gain.setValueAtTime(0.14 * p, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      off.connect(og);
+      og.connect(this.sfxGain);
+      off.start(now);
+      off.stop(now + 0.17);
     }
   }
 

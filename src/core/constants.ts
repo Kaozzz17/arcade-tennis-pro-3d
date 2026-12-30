@@ -18,19 +18,20 @@ import type {
 } from '../types/game';
 
 export const COURT = {
-  // Pista ATP ampliada un 15% para más recorrido, ángulos y sensación de estadio.
-  SINGLES_HALF_X: 4.73,
-  DOUBLES_HALF_X: 6.31,
-  HALF_Y: 13.67,
-  SERVICE_Y: 7.36,
+  // Pista ampliada (~15% más) y con mayor espacio de carrera: se lee el bote,
+  // se llega con tiempo y los intercambios se alargan con sensación pesada.
+  SINGLES_HALF_X: 5.35,
+  DOUBLES_HALF_X: 7.0,
+  HALF_Y: 15.2,
+  SERVICE_Y: 8.2,
   NET_HEIGHT_CENTER: 0.914,
   NET_HEIGHT_POST: 1.07,
   GRAVITY: 11.8,
   SPECIAL_COST: 60,
   MIN_CLEAR_Y: 0.25,
   BALL_RADIUS: 0.068,
-  RUNOFF_X: 4.8,
-  RUNOFF_Y: 7.0,
+  RUNOFF_X: 5.4,
+  RUNOFF_Y: 7.8,
 } as const;
 
 export const SURFACES: Record<SurfaceId, SurfaceConfig> = {
@@ -40,6 +41,8 @@ export const SURFACES: Record<SurfaceId, SurfaceConfig> = {
     shortName: 'Dura',
     restitution: 0.78,
     friction: 0.95,
+    movementSpeed: 1.0,
+    movementGrip: 1.0,
     dustHex: '#bae6fd',
     courtColor: '#1e5ba8',
     outerColor: '#0d2038',
@@ -53,6 +56,8 @@ export const SURFACES: Record<SurfaceId, SurfaceConfig> = {
     shortName: 'Tierra',
     restitution: 0.9,
     friction: 0.77,
+    movementSpeed: 0.86,
+    movementGrip: 0.78,
     dustHex: '#f29952',
     courtColor: '#c05a2a',
     outerColor: '#743318',
@@ -66,6 +71,8 @@ export const SURFACES: Record<SurfaceId, SurfaceConfig> = {
     shortName: 'Hierba',
     restitution: 0.6,
     friction: 1.08,
+    movementSpeed: 1.06,
+    movementGrip: 0.9,
     dustHex: '#73db80',
     courtColor: '#2f7a3c',
     outerColor: '#1b4523',
@@ -83,8 +90,8 @@ export const FISICA_BOLA = {
   // Integración
   SUBPASOS_INTEGRACION: 4,
 
-  // Vuelo: arrastre y Magnus
-  ARRASTRE_AIRE: 0.075,
+  // Vuelo: arrastre y Magnus (más arrastre = bola más pesada, peloteos largos)
+  ARRASTRE_AIRE: 0.1,
   MAGNUS_LATERAL: 0.058,
   MAGNUS_VERTICAL: 0.15,
   MAGNUS_VELOCIDAD_MAXIMA: 23,
@@ -150,51 +157,53 @@ export const FISICA_BOLA = {
  * El valor normalizado es negativo si se golpea antes de tiempo y positivo si es tarde.
  */
 export const TIMING_GOLPE = {
+  // Ventanas más generosas y "permisivas cerca del verde": soltar cerca de la
+  // zona perfecta ya da un golpe sólido; solo los extremos castigan de verdad.
   DISTANCIA_IDEAL: 1.25,
   ESCALA_DISTANCIA: 2.2,
-  RADIO_PERFECTO: 0.12,
-  RADIO_BUENO: 0.34,
+  RADIO_PERFECTO: 0.15,
+  RADIO_BUENO: 0.44,
   REDUCCION_VENTANA_ESTAMINA: 0.45,
-  REDUCCION_VENTANA_BUENA_ESTAMINA: 0.2,
+  REDUCCION_VENTANA_BUENA_ESTAMINA: 0.18,
   DISPERSION_POTENCIA_EXTRA: 0.25,
   ERROR_LARGO_MIN: 0.35,
   ERROR_LARGO_RANGO: 0.85,
   ERROR_ANCHO_MIN: 0.22,
   ERROR_ANCHO_RANGO: 0.55,
   VELOCIDAD: {
-    muy_temprano: 0.8,
-    temprano: 0.9,
+    muy_temprano: 0.78,
+    temprano: 0.99,
     perfecto: 1.12,
-    tarde: 0.92,
-    muy_tarde: 0.78,
+    tarde: 0.98,
+    muy_tarde: 0.76,
   } as Record<TimingQuality, number>,
   PROFUNDIDAD: {
-    muy_temprano: 0.64,
-    temprano: 0.82,
+    muy_temprano: 0.6,
+    temprano: 0.9,
     perfecto: 1,
-    tarde: 0.8,
-    muy_tarde: 0.58,
+    tarde: 0.88,
+    muy_tarde: 0.55,
   } as Record<TimingQuality, number>,
   ANGULO: {
-    muy_temprano: 0.78,
-    temprano: 0.9,
+    muy_temprano: 0.75,
+    temprano: 0.96,
     perfecto: 1.08,
-    tarde: 0.92,
-    muy_tarde: 0.75,
+    tarde: 0.95,
+    muy_tarde: 0.72,
   } as Record<TimingQuality, number>,
   DISPERSION: {
-    muy_temprano: 1.35,
-    temprano: 0.62,
+    muy_temprano: 1.4,
+    temprano: 0.45,
     perfecto: 0.16,
-    tarde: 0.68,
-    muy_tarde: 1.45,
+    tarde: 0.5,
+    muy_tarde: 1.5,
   } as Record<TimingQuality, number>,
   RIESGO_ERROR_NO_FORZADO: {
     muy_temprano: 0.32,
-    temprano: 0.1,
+    temprano: 0.08,
     perfecto: 0,
-    tarde: 0.1,
-    muy_tarde: 0.36,
+    tarde: 0.08,
+    muy_tarde: 0.38,
   } as Record<TimingQuality, number>,
   VALOR_REPRESENTATIVO: {
     muy_temprano: -0.85,
@@ -215,10 +224,10 @@ export const SAQUE = {
   ALTURA_GOLPEO_DEFECTO: 3.2,
   MARGEN_ALTURA_MAX: 0.2,
   TIEMPO_APEX: 0.72,
-  ESCALA_TIEMPO: 0.45,
-  RADIO_PERFECTO: 0.16,
-  RADIO_BUENO: 0.42,
-  DURACION_MAX_TOSQUISTA: 1.85,
+  ESCALA_TIEMPO: 0.5,
+  RADIO_PERFECTO: 0.18,
+  RADIO_BUENO: 0.48,
+  DURACION_MAX_TOSQUISTA: 2.0,
   VELOCIDAD_AIM: 2.4,
   LIMITE_AIM: 1.8,
   BONUS_BASE: 0.86,
@@ -312,7 +321,7 @@ export const SHOT_PROFILES: Record<
   }
 > = {
   flat: {
-    speed: 21.6,
+    speed: 18.4,
     arcClear: 0.48,
     effG: 0.99,
     spinX: 0,
@@ -321,7 +330,7 @@ export const SHOT_PROFILES: Record<
     label: 'PLANO',
   },
   topspin: {
-    speed: 18.6,
+    speed: 16.0,
     arcClear: 1.28,
     effG: 1.06,
     spinX: 0.18,
@@ -330,7 +339,7 @@ export const SHOT_PROFILES: Record<
     label: 'LIFTADO',
   },
   slice: {
-    speed: 15.2,
+    speed: 13.2,
     arcClear: 0.58,
     effG: 0.94,
     spinX: 1.15,
@@ -339,7 +348,7 @@ export const SHOT_PROFILES: Record<
     label: 'CORTADO',
   },
   lob: {
-    speed: 12.2,
+    speed: 11.0,
     arcClear: 4.8,
     effG: 1.0,
     spinX: 0.05,
@@ -348,7 +357,7 @@ export const SHOT_PROFILES: Record<
     label: 'GLOBO',
   },
   drop: {
-    speed: 8.8,
+    speed: 8.4,
     arcClear: 0.84,
     effG: 1.03,
     spinX: 0.35,
@@ -357,7 +366,7 @@ export const SHOT_PROFILES: Record<
     label: 'DEJADA',
   },
   volley: {
-    speed: 18.2,
+    speed: 15.6,
     arcClear: 0.3,
     effG: 0.97,
     spinX: 0.14,
@@ -366,7 +375,7 @@ export const SHOT_PROFILES: Record<
     label: 'VOLEA',
   },
   smash: {
-    speed: 27.6,
+    speed: 24.5,
     arcClear: 0.22,
     effG: 1.02,
     spinX: 0.08,
@@ -375,7 +384,7 @@ export const SHOT_PROFILES: Record<
     label: 'SMASH',
   },
   special: {
-    speed: 29.0,
+    speed: 26.0,
     arcClear: 0.38,
     effG: 1.04,
     spinX: 1.35,
@@ -589,7 +598,7 @@ export const TIER_RULES: Record<TournamentTier, TierRule> = {
 export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   {
     id: 'preset_marco',
-    name: 'MARCO VEGA',
+    name: 'CARLOS ALCARAZ',
     country: 'ESP',
     style: 'equilibrado',
     favSurface: 'tierra',
@@ -605,7 +614,7 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'preset_hugo',
-    name: 'HUGO FERRER',
+    name: 'FRANCISCO CERUNDOLO',
     country: 'ARG',
     style: 'defensivo',
     favSurface: 'tierra',
@@ -621,8 +630,8 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'preset_alvaro',
-    name: 'ÁLVARO SOLER',
-    country: 'ESP',
+    name: 'JANNIK SINNER',
+    country: 'ITA',
     style: 'pegador',
     favSurface: 'dura',
     weakSide: 'backhand',
@@ -637,8 +646,8 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'preset_leo',
-    name: 'LEO NAVARRO',
-    country: 'MEX',
+    name: 'HUBERT HURKACZ',
+    country: 'POL',
     style: 'sacador',
     favSurface: 'hierba',
     weakSide: 'backhand',
@@ -653,8 +662,8 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'npc_1',
-    name: 'SANDRO REY',
-    country: 'ESP',
+    name: 'NOVAK DJOKOVIC',
+    country: 'SRB',
     style: 'jefe',
     favSurface: 'dura',
     weakSide: 'forehand',

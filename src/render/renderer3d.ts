@@ -19,6 +19,8 @@ export class Renderer3D {
   private readonly ballMesh: THREE.Mesh;
   private readonly ballShadow: THREE.Mesh;
   private readonly ballTexture: THREE.CanvasTexture;
+  private readonly serveRing: THREE.Mesh;
+  private readonly serveRingMat: THREE.MeshBasicMaterial;
   private readonly rigs = new Map<string, PlayerRig3D>();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly raycaster = new THREE.Raycaster();
@@ -105,6 +107,20 @@ export class Renderer3D {
     this.ballShadow.position.y = 0.025;
     this.scene.add(this.ballShadow);
 
+    // Anillo de saque estilo Tiebreak: se cierra sobre la bola durante el
+    // lanzamiento y se tiñe de verde en la zona óptima, dorado cerca y rojo fuera.
+    this.serveRingMat = new THREE.MeshBasicMaterial({
+      color: 0x4ade80,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.serveRing = new THREE.Mesh(new THREE.RingGeometry(0.72, 1.0, 48), this.serveRingMat);
+    this.serveRing.rotation.x = -Math.PI / 2;
+    this.serveRing.visible = false;
+    this.scene.add(this.serveRing);
+
     this.initWebGL();
   }
 
@@ -117,7 +133,7 @@ export class Renderer3D {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(this.width, this.height);
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.BasicShadowMap;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.toneMapping = THREE.NoToneMapping;
 
       renderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -260,6 +276,25 @@ export class Renderer3D {
     this.ballShadow.position.set(match.ball.x, 0.024, match.ball.y);
     const shScale = Math.max(0.45, 1.15 - match.ball.z * 0.14);
     this.ballShadow.scale.setScalar(shScale);
+
+    // Anillo de saque: se contrae conforme la bola se aproxima al punto óptimo.
+    const sirviendo = match.phase === 'serving' && match.serveTossActive;
+    if (sirviendo) {
+      const cursor = match.timingHud.cursor;
+      const distOptimo = Math.abs(cursor - 0.5);
+      const cierre = 0.55 + distOptimo * 3.4;
+      this.serveRing.visible = true;
+      this.serveRing.position.set(match.ball.x, 0.05, match.ball.y);
+      this.serveRing.scale.setScalar(Math.max(0.3, cierre));
+      this.serveRing.rotation.z += dt * 1.1;
+      const q = match.timingHud.quality;
+      this.serveRingMat.color.setHex(
+        q === 'perfecto' ? 0x4ade80 : q === 'temprano' || q === 'tarde' ? 0xfacc15 : 0xff4d4d,
+      );
+      this.serveRingMat.opacity = 0.85;
+    } else {
+      this.serveRing.visible = false;
+    }
 
     const [p0Pts, p1Pts] = formatTennisPoints(
       match.score.points,

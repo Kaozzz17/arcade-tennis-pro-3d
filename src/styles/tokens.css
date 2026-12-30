@@ -25,14 +25,17 @@
   --text: #ffffff;
   --muted: #a9b6e0;
 
-  --font-display: ui-monospace, 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
-  --font-mono: ui-monospace, 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+  /* Tipografía: Rajdhani (condensada y deportiva) para títulos, JetBrains Mono para cifras. */
+  --font-display: 'Rajdhani', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
 
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --shadow-panel: 6px 6px 0 0 #000000;
-  --shadow-lime: 4px 4px 0 0 #000000;
-  --shadow-hard: 4px 4px 0 0 #000000;
-  --transition: 90ms linear;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --shadow-panel: 0 8px 0 -3px rgba(0, 0, 0, 0.55);
+  --shadow-lime: 0 6px 0 -3px rgba(0, 0, 0, 0.55);
+  --shadow-hard: 0 5px 0 -2px rgba(0, 0, 0, 0.6);
+  --transition: 110ms ease;
 }

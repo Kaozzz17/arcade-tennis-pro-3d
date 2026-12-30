@@ -1000,7 +1000,8 @@ export class TennisMatch {
       }
     }
     const mob = getMobilityFactor(actor);
-    const baseSpeed = 7.2 * mob;
+    const superficie = SURFACES[this.config.surface];
+    const baseSpeed = 7.0 * mob * superficie.movementSpeed;
     const sprintMult =
       input.sprint && actor.stamina > ESTAMINA.UMBRAL_SPRINT ? ESTAMINA.MULTIPLICADOR_SPRINT : 1.0;
 
@@ -1035,7 +1036,7 @@ export class TennisMatch {
       const speed = baseSpeed * sprintMult * (actor.charging ? 0.68 : 1.0);
       const targetVx = input.moveX * speed;
       const targetVy = input.moveY * speed;
-      const accel = actor.slideTimer > 0 ? 5.5 : 14.5;
+      const accel = (actor.slideTimer > 0 ? 4.8 : 13.5) * superficie.movementGrip;
       actor.vx += (targetVx - actor.vx) * Math.min(1, accel * dt);
       actor.vy += (targetVy - actor.vy) * Math.min(1, accel * dt);
       actor.x += actor.vx * dt;
@@ -1271,7 +1272,8 @@ export class TennisMatch {
     });
 
     const mob = getMobilityFactor(actor);
-    const maxSpeed = 7.0 * mob * (decision.sprint ? 1.24 : 1.0);
+    const maxSpeed =
+      6.8 * mob * (decision.sprint ? 1.24 : 1.0) * SURFACES[this.config.surface].movementSpeed;
     const dx = decision.targetX - actor.x;
     const dy = decision.targetY - actor.y;
     const dist = Math.hypot(dx, dy);

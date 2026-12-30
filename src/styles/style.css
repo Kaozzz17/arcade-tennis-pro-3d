@@ -14,7 +14,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-display);
-  -webkit-font-smoothing: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   user-select: none;
 }
 
@@ -129,12 +130,13 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--panel-strong);
-  border: 2px solid var(--line-strong);
-  border-left: 6px solid var(--lime);
-  border-radius: 0;
-  box-shadow: 3px 3px 0 #000;
-  padding: 4px 10px;
+  background: rgba(11, 18, 40, 0.88);
+  border: 1px solid var(--line-strong);
+  border-left: 5px solid var(--lime);
+  border-radius: var(--radius-md);
+  box-shadow: 0 3px 0 -1px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
+  padding: 4px 12px;
   font-family: var(--font-mono);
   font-size: 0.68rem;
   letter-spacing: 0.08em;
@@ -156,12 +158,13 @@ select {
 }
 
 .tv-rows {
-  background: var(--panel);
-  border: 2px solid var(--line-strong);
+  background: rgba(17, 26, 54, 0.9);
+  border: 1px solid var(--line-strong);
   border-top: none;
-  border-radius: 0;
+  border-radius: var(--radius-md);
   overflow: hidden;
-  box-shadow: 4px 4px 0 #000;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 0 -1px rgba(0, 0, 0, 0.5);
 }
 
 .tv-row {
@@ -244,11 +247,12 @@ select {
 }
 
 .hud-pill {
-  background: var(--panel);
-  border: 2px solid var(--line-strong);
-  border-radius: 0;
-  box-shadow: 3px 3px 0 #000;
-  padding: 5px 12px;
+  background: rgba(17, 26, 54, 0.85);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 3px 0 -1px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
+  padding: 5px 13px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -277,11 +281,12 @@ select {
 }
 
 .hud-mini-btn {
-  background: var(--panel-strong);
-  border: 2px solid var(--line-strong);
+  background: rgba(11, 18, 40, 0.82);
+  border: 1px solid var(--line-strong);
   color: var(--text);
-  border-radius: 0;
-  box-shadow: 2px 2px 0 #000;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 0 -1px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
   padding: 5px 9px;
   font-family: var(--font-mono);
   font-size: 0.7rem;
@@ -292,12 +297,12 @@ select {
 .hud-mini-btn:hover:not(:disabled) {
   border-color: var(--lime);
   color: var(--lime);
-  transform: translate(-2px, -2px);
-  box-shadow: 4px 4px 0 #000;
+  transform: translate(-1px, -1px);
+  box-shadow: 0 3px 0 -1px rgba(0, 0, 0, 0.5);
 }
 
 .hud-mini-btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
+  transform: translate(1px, 1px);
   box-shadow: none;
 }
 
@@ -319,10 +324,11 @@ select {
 }
 
 .hud-meters {
-  background: var(--panel);
-  border: 2px solid var(--line-strong);
-  border-radius: 0;
-  box-shadow: var(--shadow-hard);
+  background: rgba(17, 26, 54, 0.82);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 4px 0 -1px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
   padding: 10px 14px;
   min-width: 240px;
   display: flex;
@@ -370,10 +376,11 @@ select {
 }
 
 .hud-controls-hint {
-  background: var(--panel);
-  border: 2px solid var(--line-strong);
-  border-radius: 0;
-  box-shadow: 3px 3px 0 #000;
+  background: rgba(11, 18, 40, 0.82);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 3px 0 -1px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
   padding: 8px 12px;
   font-family: var(--font-mono);
   font-size: 0.68rem;

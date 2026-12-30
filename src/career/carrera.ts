@@ -121,7 +121,7 @@ const SURFACES_LIST: SurfaceId[] = ['dura', 'tierra', 'hierba'];
 /**
  * Rostro/país/estilo de los primeros jugadores del circuito ATP.
  * TODO: completar semejanzas individuales (pelo, piel, equipación y rasgos) para los 250;
- * de momento los 48 primeros usan identidad real y el resto apariencia determinista.
+ * de momento los 60 primeros usan identidad real y el resto apariencia determinista.
  */
 const ATP_REAL_ROSTER: ReadonlyArray<{
   name: string;
@@ -177,6 +177,18 @@ const ATP_REAL_ROSTER: ReadonlyArray<{
   { name: 'MARIANO NAVONE', country: 'ARG', style: 'defensivo', surface: 'tierra' },
   { name: 'JAUME MUNAR', country: 'ESP', style: 'defensivo', surface: 'tierra' },
   { name: 'JOAO FONSECA', country: 'BRA', style: 'pegador', surface: 'dura' },
+  { name: 'ALEXEI POPYRIN', country: 'AUS', style: 'sacador', surface: 'dura' },
+  { name: 'TOMAS MACHAC', country: 'CZE', style: 'pegador', surface: 'dura' },
+  { name: 'ALEJANDRO TABILO', country: 'CHI', style: 'pegador', surface: 'tierra' },
+  { name: 'BRANDON NAKASHIMA', country: 'USA', style: 'defensivo', surface: 'dura' },
+  { name: 'GIOVANNI MPETSHI PERRICARD', country: 'FRA', style: 'sacador', surface: 'dura' },
+  { name: 'NUNO BORGES', country: 'POR', style: 'equilibrado', surface: 'tierra' },
+  { name: 'JAN-LENNARD STRUFF', country: 'GER', style: 'sacador', surface: 'dura' },
+  { name: 'PEDRO MARTINEZ', country: 'ESP', style: 'defensivo', surface: 'tierra' },
+  { name: 'THIAGO SEYBOTH WILD', country: 'BRA', style: 'pegador', surface: 'hierba' },
+  { name: 'YOSHIHITO NISHIOKA', country: 'JPN', style: 'defensivo', surface: 'dura' },
+  { name: 'MARCOS GIRON', country: 'USA', style: 'equilibrado', surface: 'dura' },
+  { name: 'RINKY HIJIKATA', country: 'AUS', style: 'equilibrado', surface: 'dura' },
 ];
 const TOTAL_ATP_RANKING = 250;
 
@@ -355,7 +367,7 @@ export function generateInitialRankings(player: {
 }): RankingEntry[] {
   const list: RankingEntry[] = [];
 
-  // #1..#249: roster ATP (48 identidades reales + cantera determinista hasta 250).
+  // #1..#249: roster ATP (60 identidades reales + cantera determinista hasta 250).
   for (let i = 1; i <= TOTAL_ATP_RANKING - 1; i += 1) {
     list.push(createNpcRankingEntry(i));
   }

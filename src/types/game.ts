@@ -111,6 +111,10 @@ export interface SurfaceConfig {
   shortName: string;
   restitution: number;
   friction: number;
+  /** Multiplicador de velocidad de desplazamiento del jugador (1 = estándar). */
+  movementSpeed: number;
+  /** Multiplicador de aceleración/frenado (1 = estándar; <1 = más resbaladizo). */
+  movementGrip: number;
   dustHex: string;
   courtColor: string;
   outerColor: string;
