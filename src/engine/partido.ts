@@ -1,4 +1,5 @@
 ﻿import {
+  CARGA_GOLPE,
   COURT,
   ESTAMINA,
   FISICA_BOLA,
@@ -553,7 +554,27 @@ export class TennisMatch {
       );
 
       if (!this.serveTossActive) {
-        // Reposo: la bola espera en la mano y se apunta antes de lanzar.
+        // Reposo: desplazamiento lateral por la línea de fondo dentro del lado de saque.
+        const halfX =
+          this.config.mode === 'doubles' ? COURT.DOUBLES_HALF_X : COURT.SINGLES_HALF_X;
+        const signoEquipo = server.team === 0 ? 1 : -1;
+        const esLadoIguales = this.score.serveBox === 'deuce';
+        const limiteLateral =
+          (esLadoIguales ? signoEquipo : -signoEquipo) * Math.max(0.5, halfX - 0.18);
+        const minX = Math.min(0, limiteLateral);
+        const maxX = Math.max(0, limiteLateral);
+        const velocidadLateral = 3.8 * SURFACES[this.config.surface].movementSpeed;
+        const nuevoX = clamp(
+          server.x + control.moveX * velocidadLateral * dt,
+          minX,
+          maxX,
+        );
+        server.vx = dt > 0 ? (nuevoX - server.x) / dt : 0;
+        server.x = nuevoX;
+        server.vy = 0;
+        server.y = signoEquipo * (COURT.HALF_Y + 0.35);
+
+        // La bola espera en la mano y se apunta antes de lanzar.
         this.ball.x = server.x + (server.team === 0 ? 0.35 : -0.35);
         this.ball.y = server.y - (server.team === 0 ? 0.32 : -0.32);
         this.ball.z = SAQUE.ALTURA_MANO;
@@ -578,6 +599,10 @@ export class TennisMatch {
         }
         return;
       }
+
+      // Con la bola en el aire se bloquea el desplazamiento horizontal durante la ejecución.
+      server.vx = 0;
+      server.vy = 0;
 
       // Paso 2: la bola sube y baja; SOLTAR cerca del ápice da el timing óptimo.
       this.serveTossTime += dt;
@@ -670,9 +695,16 @@ export class TennisMatch {
     this.registrarTiming(quality, valorNormalizado);
 
     const esSegundoSaque = this.ball.isSecondServe;
+    const calidadFiable =
+      quality === 'perfecto' || quality === 'temprano' || quality === 'tarde';
     const alturaGolpeo =
       this.ball.z >= SAQUE.ALTURA_MINIMA_GOLPEO
-        ? Math.min(SAQUE.ALTURA_APEX + SAQUE.MARGEN_ALTURA_MAX, this.ball.z)
+        ? Math.min(
+            SAQUE.ALTURA_APEX + SAQUE.MARGEN_ALTURA_MAX,
+            calidadFiable
+              ? Math.max(this.ball.z, SAQUE.ALTURA_GOLPEO_DEFECTO)
+              : this.ball.z,
+          )
         : SAQUE.ALTURA_GOLPEO_DEFECTO;
 
     this.ball.inPlay = true;
@@ -706,22 +738,36 @@ export class TennisMatch {
     const configSaque = esSegundoSaque ? SAQUE.SEGUNDO_SAQUE : SAQUE.PRIMER_SAQUE;
     const qualitySpeed = SAQUE.MULT_VELOCIDAD_CALIDAD[quality];
 
+    const halfX = COURT.SINGLES_HALF_X;
+    const boxMinX =
+      server.team === 0 ? (isDeuce ? -halfX : 0) : isDeuce ? 0 : halfX;
+    const boxMaxX =
+      server.team === 0 ? (isDeuce ? 0 : halfX) : isDeuce ? -halfX : 0;
+    const direccionRelativa = Math.abs(this.serveAimOffset) / SAQUE.LIMITE_AIM;
+    const extremoDireccion = clamp((direccionRelativa - 0.72) / 0.28, 0, 1);
+    const presionDireccion =
+      extremoDireccion * clamp((0.55 - preFactor) / 0.23, 0, 1);
+
     // Diferencia real 1º vs 2º saque: velocidad, dispersión y margen al servicio
     const riskSpread =
       (SAQUE.DISPERSION_CALIDAD[quality] * configSaque.DISPERSION) /
       Math.max(0.55, preFactor);
-    let aimX =
-      boxCenterX +
-      this.serveAimOffset +
-      (this.rng() * 2 - 1) * riskSpread;
+    const spreadEfectivo = riskSpread * (1 + presionDireccion * 0.8);
+    let aimX = clamp(
+      boxCenterX + this.serveAimOffset + (this.rng() * 2 - 1) * spreadEfectivo,
+      boxMinX + 0.12,
+      boxMaxX - 0.12,
+    );
     let aimY = sideSign * (COURT.SERVICE_Y - configSaque.MARGEN_SERVICIO);
 
-    // Riesgo realista de falta con timing muy temprano/tardío o baja precisión
+    // Riesgo realista de falta: muy pronto/tarde o forzar dirección extrema sin precisión
     const riesgoFalta =
       (SAQUE.RIESGO_FALTA[quality] * configSaque.RIESGO_FALTA_MULT) /
-      Math.max(0.6, preFactor);
+        Math.max(0.6, preFactor) +
+      presionDireccion * (quality === 'perfecto' ? 0.12 : 0.2);
     if (riesgoFalta > 0 && this.rng() < riesgoFalta) {
-      if (this.rng() < 0.55) {
+      const forzarAncha = presionDireccion > 0.25 && this.rng() < 0.65;
+      if (!forzarAncha && (presionDireccion > 0.25 || this.rng() < 0.55)) {
         aimY =
           sideSign *
           (COURT.SERVICE_Y + SAQUE.FALTA_LARGA_MIN + this.rng() * SAQUE.FALTA_LARGA_RANGO);
@@ -749,6 +795,9 @@ export class TennisMatch {
         : perfilSaque.spinX;
 
     const startX = server.x + (server.team === 0 ? 0.25 : -0.25);
+    const margenRed =
+      Math.max(perfilSaque.arcClear, SAQUE.MARGEN_RED_MIN) +
+      (calidadFiable ? SAQUE.MARGEN_RED_CERCA : 0);
     const solved = solveBallisticShot({
       startX,
       startY: server.y,
@@ -759,6 +808,7 @@ export class TennisMatch {
       spinX,
       spinY: perfilSaque.spinY,
       speedScale,
+      margenRed,
     });
 
     this.ball.x = startX;
@@ -1094,7 +1144,7 @@ export class TennisMatch {
       input.flatHeld || input.topspinHeld || input.sliceHeld || input.lobHeld;
     if (chargingNow && this.ball.lastTeam !== actor.team) {
       actor.charging = true;
-      actor.charge = Math.min(1, actor.charge + dt * 1.45);
+      actor.charge = Math.min(1, actor.charge + dt * CARGA_GOLPE.VELOCIDAD_CARGA);
       actor.isPowerShot = actor.charge >= ESTAMINA.UMBRAL_CARGA_POTENTE;
       actor.chargeShotType =
         input.ratonGolpe && input.golpeRaton
@@ -1115,33 +1165,9 @@ export class TennisMatch {
       if (actor.isPowerShot) {
         actor.stamina = Math.max(0, actor.stamina - ESTAMINA.DRENAJE_CARGA * dt);
       }
-
-      const dist = Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y);
-      const valor = valorTimingGolpe(dist);
-      const ventana = ventanaTimingPorEstamina(
-        actor.stamina,
-        TIMING_GOLPE.RADIO_PERFECTO,
-        TIMING_GOLPE.RADIO_BUENO,
-      );
-      const vista = evaluarTiming(
-        valor,
-        actor.stamina,
-        TIMING_GOLPE.RADIO_PERFECTO,
-        TIMING_GOLPE.RADIO_BUENO,
-      );
-      this.timingHud.visible = true;
-      this.timingHud.cursor = clamp(0.5 + valor * 0.5, 0, 1);
-      this.timingHud.quality = vista.calidad;
-      this.timingHud.perfectStart = 0.5 - ventana.radioPerfecto * 0.5;
-      this.timingHud.perfectEnd = 0.5 + ventana.radioPerfecto * 0.5;
-      this.timingHud.goodStart = 0.5 - ventana.radioBueno * 0.5;
-      this.timingHud.goodEnd = 0.5 + ventana.radioBueno * 0.5;
-      this.timingHud.label = `${SHOT_PROFILES[actor.chargeShotType].label} · ${
-        actor.isPowerShot ? 'POTENTE' : 'CONTROL'
-      }`;
-    } else if (!chargingNow) {
-      this.timingHud.visible = false;
     }
+    // Sin barra de timing en peloteo: la carga se muestra junto al jugador.
+    this.timingHud.visible = false;
 
     const released =
       input.flatReleased ||
@@ -1208,12 +1234,33 @@ export class TennisMatch {
             ? COURT.HALF_Y - 1.3
             : shot === 'volley'
               ? COURT.HALF_Y * 0.62
-              : COURT.HALF_Y - 2.0 + (input.downHeld ? 1.9 : 0) - actor.charge * 1.2;
+              : clamp(
+                  COURT.HALF_Y -
+                    2.0 +
+                    (input.downHeld ? 1.9 : 0) +
+                    actor.charge * CARGA_GOLPE.PROFUNDIDAD_EXTRA_MAX,
+                  2.4,
+                  COURT.HALF_Y - 0.35,
+                );
       const aimY = actor.team === 0 ? -profundidad : profundidad;
       return { shot, aimX, aimY };
     };
 
-    const ejecutarGolpe = (shot: ShotType, aimX: number, aimY: number, charge: number): void => {
+    const evaluarCalidadGolpe = (
+      chargeGolpe: number,
+    ): { calidad: TimingQuality; valorNormalizado: number } => {
+      if (chargeGolpe > 0.001) {
+        const calidad: TimingQuality =
+          chargeGolpe < CARGA_GOLPE.UMBRAL_CONTROL
+            ? 'temprano'
+            : chargeGolpe > CARGA_GOLPE.UMBRAL_SOBRECARGA
+              ? 'tarde'
+              : 'perfecto';
+        return {
+          calidad,
+          valorNormalizado: clamp(chargeGolpe * 2 - 1, -1, 1),
+        };
+      }
       const dist = Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y);
       const valor = valorTimingGolpe(dist);
       const evaluacion = evaluarTiming(
@@ -1222,6 +1269,14 @@ export class TennisMatch {
         TIMING_GOLPE.RADIO_PERFECTO,
         TIMING_GOLPE.RADIO_BUENO,
       );
+      return {
+        calidad: evaluacion.calidad,
+        valorNormalizado: evaluacion.valorNormalizado,
+      };
+    };
+
+    const ejecutarGolpe = (shot: ShotType, aimX: number, aimY: number, charge: number): void => {
+      const evaluacion = evaluarCalidadGolpe(charge);
       this.executeRallyShot(
         actor,
         shot,
@@ -1230,6 +1285,7 @@ export class TennisMatch {
         evaluacion.calidad,
         charge,
         evaluacion.valorNormalizado,
+        charge > 0.001,
       );
       actor.charging = false;
       actor.charge = 0;
@@ -1371,28 +1427,47 @@ export class TennisMatch {
     quality: TimingQuality,
     charge: number,
     valorNormalizado?: number,
+    porPotencia = false,
   ): void {
     this.registrarTiming(quality, valorNormalizado);
     const preFactor = getPrecisionFactor(actor);
-    const qualityMult = TIMING_GOLPE.VELOCIDAD[quality];
+    const qualityMult = porPotencia ? 1 : TIMING_GOLPE.VELOCIDAD[quality];
     const potBonus = 0.84 + clamp(actor.stats.pot, 0.3, 1.2) * 0.32;
-    const chargeBoost = 1 + charge * FISICA_BOLA.IMPULSO_VELOCIDAD_CARGA;
+    const chargeBoost = porPotencia
+      ? CARGA_GOLPE.VELOCIDAD_MIN + charge * CARGA_GOLPE.VELOCIDAD_EXTRA_MAX
+      : 1 + charge * FISICA_BOLA.IMPULSO_VELOCIDAD_CARGA;
+    const sobrecarga = porPotencia
+      ? clamp(
+          (charge - CARGA_GOLPE.UMBRAL_SOBRECARGA) /
+            (1 - CARGA_GOLPE.UMBRAL_SOBRECARGA),
+          0,
+          1,
+        )
+      : 0;
 
-    // Un timing temprano/tardío acorta la profundidad y reduce el ángulo
-    const aimXAjustado = aimX * TIMING_GOLPE.ANGULO[quality];
-    const aimYAjustado = aimY * TIMING_GOLPE.PROFUNDIDAD[quality];
+    // Con carga directa la potencia manda; sin carga se conserva el ajuste por timing.
+    const aimXAjustado = aimX * (porPotencia ? 1 : TIMING_GOLPE.ANGULO[quality]);
+    const aimYAjustado = aimY * (porPotencia ? 1 : TIMING_GOLPE.PROFUNDIDAD[quality]);
 
-    // Dispersión por postura, fatiga, timing y potencia
-    const spread =
-      (TIMING_GOLPE.DISPERSION[quality] +
-        (actor.isPowerShot ? TIMING_GOLPE.DISPERSION_POTENCIA_EXTRA : 0)) /
-      Math.max(0.5, preFactor);
+    // Dispersión por postura, fatiga, timing/potencia y sobrecarga.
+    const dispersionBase = porPotencia
+      ? CARGA_GOLPE.DISPERSION_BASE +
+        charge * CARGA_GOLPE.DISPERSION_EXTRA +
+        sobrecarga * CARGA_GOLPE.DISPERSION_SOBRECARGA
+      : TIMING_GOLPE.DISPERSION[quality] +
+        (actor.isPowerShot ? TIMING_GOLPE.DISPERSION_POTENCIA_EXTRA : 0);
+    const spread = dispersionBase / Math.max(0.5, preFactor);
     let finalX = aimXAjustado + (this.rng() * 2 - 1) * spread * 0.55;
     let finalY = aimYAjustado + (this.rng() * 2 - 1) * spread * 0.42;
 
-    // Riesgo realista de error no forzado con timings muy temprano/muy tardío
-    const riesgoBase = TIMING_GOLPE.RIESGO_ERROR_NO_FORZADO[quality];
-    const riesgo = riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor) : 0;
+    // Riesgo realista de error: timing extremo o sobrecarga extrema de potencia.
+    const riesgoBase = porPotencia ? 0 : TIMING_GOLPE.RIESGO_ERROR_NO_FORZADO[quality];
+    const riesgoSobrecarga =
+      sobrecarga > 0
+        ? (sobrecarga * CARGA_GOLPE.RIESGO_SOBRECARGA) / Math.max(0.55, preFactor)
+        : 0;
+    const riesgo =
+      (riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor) : 0) + riesgoSobrecarga;
     if (riesgo > 0 && this.rng() < riesgo) {
       const ladoFondo = actor.team === 0 ? -1 : 1;
       if (this.rng() < 0.55) {

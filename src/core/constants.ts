@@ -215,6 +215,23 @@ export const TIMING_GOLPE = {
 } as const;
 
 /**
+ * Parámetros de la carga directa por potencia (estilo Tiebreak).
+ * La potencia empieza a acumularse desde el primer instante en que se mantiene el botón.
+ */
+export const CARGA_GOLPE = {
+  VELOCIDAD_CARGA: 2.6,
+  UMBRAL_CONTROL: 0.22,
+  UMBRAL_SOBRECARGA: 0.8,
+  VELOCIDAD_MIN: 0.78,
+  VELOCIDAD_EXTRA_MAX: 0.52,
+  PROFUNDIDAD_EXTRA_MAX: 1.45,
+  DISPERSION_BASE: 0.08,
+  DISPERSION_EXTRA: 0.08,
+  DISPERSION_SOBRECARGA: 0.72,
+  RIESGO_SOBRECARGA: 0.34,
+} as const;
+
+/**
  * Ventanas y parámetros del saque en dos pasos (lanzamiento + golpeo en el ápex).
  */
 export const SAQUE = {
@@ -239,6 +256,8 @@ export const SAQUE = {
   FALTA_LARGA_RANGO: 0.8,
   FALTA_ANCHA_MIN: 0.35,
   FALTA_ANCHA_RANGO: 0.55,
+  MARGEN_RED_MIN: 0.62,
+  MARGEN_RED_CERCA: 0.14,
   PRIMER_SAQUE: {
     VELOCIDAD: 1,
     DISPERSION: 1,
@@ -260,16 +279,16 @@ export const SAQUE = {
   } as Record<TimingQuality, number>,
   DISPERSION_CALIDAD: {
     muy_temprano: 1.15,
-    temprano: 0.72,
-    perfecto: 0.18,
-    tarde: 0.76,
+    temprano: 0.38,
+    perfecto: 0.04,
+    tarde: 0.4,
     muy_tarde: 1.2,
   } as Record<TimingQuality, number>,
   RIESGO_FALTA: {
     muy_temprano: 0.55,
-    temprano: 0.16,
+    temprano: 0.06,
     perfecto: 0,
-    tarde: 0.18,
+    tarde: 0.07,
     muy_tarde: 0.58,
   } as Record<TimingQuality, number>,
 } as const;

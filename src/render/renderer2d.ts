@@ -1,9 +1,9 @@
 /**
  * Renderizador 2D de perspectiva broadcast/isometría estilizada sobre HTML5 Canvas HiDPI.
  * Pista en trapecio 2.5D, sombras nítidas, marcador de bote, 3 superficies procedurales,
- * HUD de transmisión, redondel de saque Tiebreak y medidor de timing estirado (solo peloteo).
+ * HUD de transmisión, redondel de saque Tiebreak y carga de potencia junto al jugador.
  */
-import { COURT, SAQUE, SURFACES, TIMING_GOLPE } from '../core/constants';
+import { CARGA_GOLPE, COURT, SAQUE, SURFACES } from '../core/constants';
 import { TECNICAS, type TecnicaId } from '../engine/arcade';
 import type { VistaArcade } from '../engine/partidaArcade';
 import { predictBallLanding } from '../engine/physics';
@@ -14,7 +14,6 @@ import type {
   CameraMode,
   GraphicsQuality,
   SurfaceId,
-  TimingQuality,
 } from '../types/game';
 
 interface Proyeccion {
@@ -103,14 +102,6 @@ function rectRedondeado(
   ctx.closePath();
 }
 
-const ETIQUETA_CALIDAD: Record<TimingQuality, { texto: string; color: string }> = {
-  muy_temprano: { texto: 'MUY PRONTO', color: '#ff4d4d' },
-  temprano: { texto: 'BIEN · PRONTO', color: '#facc15' },
-  perfecto: { texto: '¡PERFECTO!', color: '#4ade80' },
-  tarde: { texto: 'BIEN · TARDE', color: '#facc15' },
-  muy_tarde: { texto: 'MUY TARDE', color: '#ff4d4d' },
-};
-
 const TONOS_AVISO: Record<Aviso['tono'], { fondo: string; borde: string; texto: string }> = {
   lime: { fondo: 'rgba(8,20,10,0.86)', borde: '#a3e635', texto: '#d9f99d' },
   danger: { fondo: 'rgba(28,6,8,0.86)', borde: '#f87171', texto: '#fecaca' },
@@ -134,6 +125,7 @@ export class Renderer2D {
   private particulas: Particula[] = [];
   private aviso: Aviso | null = null;
   private pulsoPublico = 0;
+  private bandaPublico = 0;
   private destello = 0;
   private ultimoFlash = 0;
   private marcadorPunto: { x: number; y: number; vida: number; color: string } | null = null;
@@ -208,9 +200,11 @@ export class Renderer2D {
     const H = this.alto;
     const total = 2 * (COURT.HALF_Y + COURT.RUNOFF_Y);
     const lejura = this.camara === 'broadcast' ? 0.6 : this.camara === 'pro' ? 0.55 : 0.5;
-    const yLejos = H * (this.camara === 'low' ? 0.15 : 0.135);
-    const yCerca = H * 0.87;
-    const unitX = Math.min(W * 0.45, H * 0.86) / (COURT.DOUBLES_HALF_X + COURT.RUNOFF_X);
+    // Pista ampliada: ocupa casi todo el ancho útil y deja una franja superior limpia
+    // para gradas y vallas, sin invadir el público.
+    const yLejos = H * (this.camara === 'low' ? 0.13 : 0.115);
+    const yCerca = H * 0.955;
+    const unitX = Math.min(W * 0.492, H * 1.12) / (COURT.DOUBLES_HALF_X + COURT.RUNOFF_X);
     const unitZ = ((yCerca - yLejos) / total) * 3.15;
     this.proy = { cx: W / 2, yLejos, yCerca, unitX, unitZ, lejura };
   }
@@ -277,24 +271,31 @@ export class Renderer2D {
       ctx.fillRect(fx - W * 0.3, 0, W * 0.6, H * 0.6);
     }
 
-    // 3. Graderíos (fondo) con público procedural.
-    const altoGrada = p.yLejos + 26;
+    // 3. Graderíos (fondo) con público procedural, estrictamente por encima de la valla.
+    const alturaValla = Math.max(16, Math.min(26, H * 0.032));
+    const yValla = Math.max(4, p.yLejos - alturaValla);
+    const altoGrada = Math.max(0, yValla - 2);
+    this.bandaPublico = altoGrada;
     const paletaPublico = ['#f8fafc', '#fbbf24', '#38bdf8', '#f472b6', '#a3e635', '#fb7185', '#e2e8f0', '#c084fc'];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, altoGrada);
+    ctx.clip();
     ctx.fillStyle = 'rgba(2,6,14,0.72)';
     ctx.fillRect(0, 0, W, altoGrada);
     for (let fila = 0; fila < 7; fila += 1) {
-      const fy = 6 + (fila / 7) * (altoGrada - 8);
+      const fy = (fila / 7) * altoGrada;
       const luz = 0.05 + fila * 0.014;
       ctx.fillStyle = `rgba(148,163,184,${luz})`;
       ctx.fillRect(0, fy, W, (altoGrada / 7) * 0.58);
       // Pasillos.
       ctx.fillStyle = 'rgba(2,6,14,0.65)';
-      ctx.fillRect(0, fy + (altoGrada / 7) * 0.6, W, 2);
+      ctx.fillRect(0, fy + (altoGrada / 7) * 0.6, W, 1.5);
     }
-    const totalAsientos = Math.round((W * altoGrada) / 150);
+    const totalAsientos = Math.round((W * altoGrada) / 120);
     for (let i = 0; i < totalAsientos; i += 1) {
       const fx = rng() * W;
-      const fy = 8 + rng() * (altoGrada - 14);
+      const fy = 3 + rng() * Math.max(1, altoGrada - 6);
       const color = paletaPublico[Math.floor(rng() * paletaPublico.length)] ?? '#e2e8f0';
       const tam = 1.4 + rng() * 1.9;
       const ausente = rng() < 0.16;
@@ -309,10 +310,13 @@ export class Renderer2D {
       ctx.arc(fx, fy - tam * 0.9, tam * 0.62, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Barandilla y vallas LED.
+    ctx.restore();
+    // Barandilla.
     ctx.fillStyle = '#020617';
-    ctx.fillRect(0, altoGrada - 6, W, 8);
-    const yLed = altoGrada - 30;
+    ctx.fillRect(0, altoGrada, W, 2);
+
+    // Valla LED entre el público y la zona exterior de la pista.
+    const yLed = yValla;
     const gradLed = ctx.createLinearGradient(0, yLed, W, yLed);
     if (this.superficie === 'tierra') {
       gradLed.addColorStop(0, '#2a1206');
@@ -328,22 +332,22 @@ export class Renderer2D {
       gradLed.addColorStop(1, '#0c1a33');
     }
     ctx.fillStyle = gradLed;
-    ctx.fillRect(0, yLed, W, 22);
+    ctx.fillRect(0, yLed, W, alturaValla);
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, yLed + 0.5, W - 1, 21);
+    ctx.strokeRect(0.5, yLed + 0.5, W - 1, Math.max(1, alturaValla - 1));
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, yLed, W, 22);
+    ctx.rect(0, yLed, W, alturaValla);
     ctx.clip();
-    ctx.font = `700 ${Math.round(12 * (H / 720) + 9)}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.font = `700 ${Math.max(9, Math.min(alturaValla * 0.62, 11 * (H / 720) + 7))}px Rajdhani, Segoe UI, sans-serif`;
     ctx.textBaseline = 'middle';
     const lema = 'ARCADE TENNIS PRO  ·  GIRA MUNDIAL  ·  EL ÚLTIMO SET  ·  HABILIDADES ARCADE  ·  ';
     const anchoTexto = ctx.measureText(lema).width;
     const desplazamiento = (this.tiempo * 40) % anchoTexto;
     ctx.fillStyle = this.superficie === 'tierra' ? '#fed7aa' : this.superficie === 'hierba' ? '#bbf7d0' : '#bae6fd';
     for (let x = -desplazamiento; x < W; x += anchoTexto) {
-      ctx.fillText(lema, x, yLed + 12);
+      ctx.fillText(lema, x, yLed + alturaValla / 2 + 0.5);
     }
     ctx.restore();
 
@@ -616,12 +620,12 @@ export class Renderer2D {
     ctx.drawImage(this.fondo, 0, 0, W, H);
 
     // Público animado: pulsos de luz durante puntos emocionantes.
-    if (this.pulsoPublico > 0.02) {
-      const grad = ctx.createLinearGradient(0, 0, 0, this.proy.yLejos + 26);
+    if (this.pulsoPublico > 0.02 && this.bandaPublico > 0) {
+      const grad = ctx.createLinearGradient(0, 0, 0, this.bandaPublico);
       grad.addColorStop(0, `rgba(255,255,255,${0.1 * this.pulsoPublico})`);
       grad.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, this.proy.yLejos + 26);
+      ctx.fillRect(0, 0, W, this.bandaPublico);
     }
 
     // Marcas de tierra (botes y deslizamientos).
@@ -971,15 +975,33 @@ export class Renderer2D {
       ctx.fillRect(-cabezaR, cabezaY - cabezaR * 0.28, cabezaR * 2, cabezaR * 0.3);
     }
 
-    // Brazo y raqueta.
+    // Brazo y raqueta: pose neutral baja en reposo y desplazamiento;
+    // solo se eleva al cargar, golpear, rematar o sacar.
     const swing = actor.swingTimer > 0 ? 1 - actor.swingTimer / 0.32 : -1;
+    const enGolpe = swing >= 0;
+    const esRemate = actor.swingType === 'smash' || actor.swingType === 'special';
+    const esSaque = match.phase === 'serving' && actor.id === match.getServerActor().id;
+    const enSaque = esSaque && (match.serveTossActive || actor.swingTimer > 0);
+    const enCarga = actor.charging && !enGolpe;
     const hombroX = ancho * 0.38;
     const hombroY = torsoY + torsoAlto * 0.22;
-    const anguloBase = esHumano ? -0.5 : -2.2;
-    const anguloGolpe = esHumano
-      ? lerp(-2.1, 0.9, limitar(swing, 0, 1))
-      : lerp(-2.6, -0.9, limitar(swing, 0, 1));
-    const anguloBrazo = swing >= 0 ? anguloGolpe : anguloBase;
+    const anguloNeutral = esHumano ? 0.78 : 0.9;
+    let anguloBrazo = anguloNeutral;
+    if (enGolpe) {
+      if (esRemate) {
+        anguloBrazo = esHumano
+          ? lerp(-2.35, 0.55, limitar(swing, 0, 1))
+          : lerp(-2.75, -0.75, limitar(swing, 0, 1));
+      } else {
+        anguloBrazo = esHumano
+          ? lerp(-2.1, 0.9, limitar(swing, 0, 1))
+          : lerp(-2.6, -0.9, limitar(swing, 0, 1));
+      }
+    } else if (enSaque) {
+      anguloBrazo = esHumano ? -1.55 : -1.9;
+    } else if (enCarga) {
+      anguloBrazo = lerp(0.45, -1.65, limitar(actor.charge, 0, 1));
+    }
     const largoBrazo = altura * 0.3;
     const manoX = hombroX + Math.cos(anguloBrazo) * largoBrazo;
     const manoY = hombroY + Math.sin(anguloBrazo) * largoBrazo;
@@ -991,7 +1013,7 @@ export class Renderer2D {
     ctx.lineTo(manoX, manoY);
     ctx.stroke();
     // Raqueta.
-    const anguloRaqueta = anguloBrazo + (swing >= 0 ? 0.35 : 0.55);
+    const anguloRaqueta = anguloBrazo + (enGolpe ? 0.35 : enCarga ? 0.4 : 0.25);
     const largoMango = altura * 0.16;
     const mangoX = manoX + Math.cos(anguloRaqueta) * largoMango;
     const mangoY = manoY + Math.sin(anguloRaqueta) * largoMango;
@@ -1014,6 +1036,35 @@ export class Renderer2D {
     ctx.fillStyle = 'rgba(226,232,240,0.3)';
     ctx.fill();
     ctx.restore();
+
+    // Feedback inmediato de carga de potencia junto al jugador.
+    if (actor.charging) {
+      const carga = limitar(actor.charge, 0, 1);
+      const radioArco = Math.max(10, ancho * 0.9);
+      const centroY = torsoY + torsoAlto * 0.5;
+      const inicio = -Math.PI / 2;
+      const colorCarga =
+        carga > CARGA_GOLPE.UMBRAL_SOBRECARGA
+          ? '#f87171'
+          : carga >= CARGA_GOLPE.UMBRAL_CONTROL
+            ? '#facc15'
+            : '#a3e635';
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(15,23,42,0.55)';
+      ctx.lineWidth = Math.max(2, ancho * 0.16);
+      ctx.beginPath();
+      ctx.arc(0, centroY, radioArco, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = colorCarga;
+      ctx.lineWidth = Math.max(2.2, ancho * 0.18);
+      ctx.shadowColor = colorCarga;
+      ctx.shadowBlur = 6 * u * s + carga * 6 * u;
+      ctx.beginPath();
+      ctx.arc(0, centroY, radioArco, inicio, inicio + Math.PI * 2 * carga);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Estela de técnica al golpear.
     if (actor.swingTimer > 0.08 && actor.swingType === 'special') {
@@ -1183,8 +1234,6 @@ export class Renderer2D {
     this.dibujarPanelesJugador(ctx, match, arcade, u, W, H);
     if (match.phase === 'serving') {
       this.dibujarRedondelSaque(ctx, match, u);
-    } else if (match.phase === 'rally') {
-      this.dibujarMedidorTiming(ctx, match, u, W, H);
     }
     this.dibujarPresion(ctx, match, u);
     if (arcade) {
@@ -1550,107 +1599,6 @@ export class Renderer2D {
     ctx.restore();
   }
 
-  /** Medidor de timing estirado (horizontal), visible SOLO durante el peloteo. */
-  private dibujarMedidorTiming(
-    ctx: CanvasRenderingContext2D,
-    match: TennisMatch,
-    u: number,
-    W: number,
-    H: number,
-  ): void {
-    const hud = match.timingHud;
-    if (!hud.visible) return;
-    const ancho = Math.min(560 * u, W * 0.5);
-    const alto = 20 * u;
-    const x = (W - ancho) / 2;
-    const y = H - 62 * u;
-    const calidad = ETIQUETA_CALIDAD[hud.quality];
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.5)';
-    ctx.shadowBlur = 14 * u;
-    ctx.fillStyle = 'rgba(4,10,22,0.86)';
-    rectRedondeado(ctx, x - 16 * u, y - 34 * u, ancho + 32 * u, 78 * u, 14 * u);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(148,163,184,0.32)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    // Etiqueta y calidad.
-    ctx.font = `700 ${12 * u}px Rajdhani, Segoe UI, sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillText(hud.label.toUpperCase(), x, y - 17 * u);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = calidad.color;
-    ctx.fillText(calidad.texto, x + ancho, y - 17 * u);
-
-    // Fondo de la barra.
-    ctx.fillStyle = 'rgba(30,41,59,0.95)';
-    rectRedondeado(ctx, x, y, ancho, alto, alto / 2);
-    ctx.fill();
-
-    // Zonas.
-    const zGoodX = x + hud.goodStart * ancho;
-    const zGoodW = Math.max(2, (hud.goodEnd - hud.goodStart) * ancho);
-    const zPerfX = x + hud.perfectStart * ancho;
-    const zPerfW = Math.max(2, (hud.perfectEnd - hud.perfectStart) * ancho);
-    ctx.save();
-    rectRedondeado(ctx, x, y, ancho, alto, alto / 2);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(250,204,21,0.62)';
-    ctx.fillRect(zGoodX, y, zGoodW, alto);
-    ctx.fillStyle = 'rgba(74,222,128,0.95)';
-    ctx.fillRect(zPerfX, y, zPerfW, alto);
-    // Brillo central.
-    const grad = ctx.createLinearGradient(0, y, 0, y + alto);
-    grad.addColorStop(0, 'rgba(255,255,255,0.28)');
-    grad.addColorStop(0.5, 'rgba(255,255,255,0)');
-    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(x, y, ancho, alto);
-    // Marcas.
-    ctx.fillStyle = 'rgba(15,23,42,0.35)';
-    for (const t of [0.25, 0.5, 0.75]) {
-      ctx.fillRect(x + t * ancho - 1, y, 2, alto);
-    }
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(226,232,240,0.5)';
-    ctx.lineWidth = 1.4;
-    rectRedondeado(ctx, x, y, ancho, alto, alto / 2);
-    ctx.stroke();
-
-    // Cursor (aguja) con estela.
-    const cx = x + limitar(hud.cursor, 0, 1) * ancho;
-    const colorCursor = calidad.color;
-    ctx.fillStyle = conAlfa(colorCursor, 0.28);
-    rectRedondeado(ctx, cx - 8 * u, y - 2 * u, 16 * u, alto + 4 * u, 6 * u);
-    ctx.fill();
-    ctx.fillStyle = colorCursor;
-    rectRedondeado(ctx, cx - 2.4 * u, y - 5 * u, 4.8 * u, alto + 10 * u, 2.4 * u);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(cx, y - 9 * u);
-    ctx.lineTo(cx - 6 * u, y - 17 * u);
-    ctx.lineTo(cx + 6 * u, y - 17 * u);
-    ctx.closePath();
-    ctx.fill();
-
-    // Leyenda.
-    ctx.font = `600 ${9.5 * u}px Rajdhani, Segoe UI, sans-serif`;
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'left';
-    ctx.fillText('PRONTO', x, y + alto + 12 * u);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#bbf7d0';
-    ctx.fillText('VENTANA ÓPTIMA', x + ancho / 2, y + alto + 12 * u);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('TARDE', x + ancho, y + alto + 12 * u);
-    ctx.restore();
-  }
-
   /** Aviso de punto decisivo (nervios): se muestra bajo el marcador. */
   private dibujarPresion(ctx: CanvasRenderingContext2D, match: TennisMatch, u: number): void {
     if (match.phase !== 'rally' && match.phase !== 'serving') return;
@@ -1927,9 +1875,3 @@ export class Renderer2D {
 export function esEtiquetaTecnica(id: TecnicaId): string {
   return TECNICAS[id].nombre;
 }
-
-// Constantes usadas por el HUD de timing (referencia para futuros ajustes de UI).
-export const REFERENCIA_TIMING = {
-  radioPerfecto: TIMING_GOLPE.RADIO_PERFECTO,
-  radioBueno: TIMING_GOLPE.RADIO_BUENO,
-} as const;

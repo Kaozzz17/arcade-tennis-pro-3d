@@ -470,6 +470,8 @@ export function solveBallisticShot(params: {
   spinX: number;
   spinY?: number;
   speedScale?: number;
+  /** Margen extra sobre la red; si se omite se usa el del perfil de golpe. */
+  margenRed?: number;
 }): SolvedTrajectory {
   const profile = SHOT_PROFILES[params.shotType];
   const g = getShotGravity(params.shotType);
@@ -505,7 +507,8 @@ export function solveBallisticShot(params: {
     let guard = 0;
     while (guard < FISICA_BOLA.RED_ITERACIONES_MAX) {
       const xRed = resuelta.xEnRed ?? params.startX + dx * netXFrac;
-      const alturaMinima = getNetHeightAt(xRed) + profile.arcClear;
+      const alturaMinima =
+        getNetHeightAt(xRed) + (params.margenRed ?? profile.arcClear);
       if (resuelta.zEnRed === null || resuelta.zEnRed >= alturaMinima) break;
       flightTime *= FISICA_BOLA.RED_PASO_CORRECCION;
       resuelta = resolverVelocidadParaTiempo(
