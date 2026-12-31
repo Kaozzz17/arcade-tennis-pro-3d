@@ -6,17 +6,18 @@
     <meta name="theme-color" content="#05070c" />
     <meta
       name="description"
-      content="ARCADE TENNIS PRO 3D — Tenis arcade 3D con Three.js, física Magnus determinista, Ojo de Halcón y Modo Carrera Top 100 ATP."
+      content="ARCADE TENNIS PRO 2D — Tenis arcade 2D de perspectiva broadcast estilo Tiebreak: técnicas con Espíritu estilo Inazuma, Carrera Inmersiva y Modo Historia El Último Set."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <title>ARCADE TENNIS PRO 3D</title>
+    <title>ARCADE TENNIS PRO 2D — El Último Set</title>
   </head>
   <body>
     <div id="app" class="app-root">
-      <div id="viewport-3d" class="viewport-3d" aria-label="Pista de tenis 3D"></div>
-      <canvas id="fallback-2d" class="fallback-2d hidden" aria-hidden="true"></canvas>
-      <div id="hud-root" class="hud-root" aria-live="polite"></div>
+      <canvas id="pista-2d" class="pista-2d" aria-label="Pista de tenis 2D"></canvas>
+      <div id="hud-root" class="hud-root hidden" aria-live="polite"></div>
       <div id="ui-root" class="ui-root"></div>
+      <div id="historia-root" class="historia-root"></div>
+      <div id="inmersion-root" class="inmersion-root"></div>
       <div id="toast-root" class="toast-root" aria-live="assertive"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>

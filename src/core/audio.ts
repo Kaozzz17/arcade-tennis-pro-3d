@@ -287,6 +287,75 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
     n.stop(now + 1.35);
   }
 
+  /** Chirrido de zapatillas al frenar/cambiar de dirección (sprint o slide). */
+  playSqueak(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(1800, now);
+    f.Q.setValueAtTime(6, now);
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(1240, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.16);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.06, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    osc.connect(f);
+    f.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  /** Fanfarria sintetizada al activar una técnica arcade. */
+  playTechnique(elemento: 'fuego' | 'bosque' | 'viento'): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const base = elemento === 'fuego' ? 392 : elemento === 'bosque' ? 330 : 494;
+    const ratios = elemento === 'fuego' ? [1, 1.26, 1.5, 2] : elemento === 'bosque' ? [1, 1.2, 1.5, 1.8] : [1, 1.5, 2, 2.5];
+    ratios.forEach((ratio, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const t = now + idx * 0.055;
+      osc.type = elemento === 'fuego' ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(base * ratio, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.22);
+    });
+  }
+
+  /** Golpe de choque de técnicas: tenso y metálico, victoria o derrota. */
+  playClash(win: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freqs = win ? [440, 660, 990] : [330, 220, 146];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const t = now + idx * 0.07;
+      osc.type = win ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.13, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.27);
+    });
+  }
+
   playUiClick(kind: 'click' | 'hover' | 'confirm' | 'error' = 'click'): void {
     this.externalAdapter?.playUiClick(kind);
     if (!this.ctx || !this.uiGain || this.muted) return;

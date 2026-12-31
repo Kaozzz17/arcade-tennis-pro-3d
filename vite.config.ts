@@ -16,10 +16,7 @@ export default defineConfig({
       : {
           output: {
             manualChunks(id) {
-              if (id.includes('node_modules/three')) return 'three';
-              if (id.includes('node_modules/zod') || id.includes('node_modules/lucide')) {
-                return 'vendor';
-              }
+              if (id.includes('node_modules/zod')) return 'vendor';
               return undefined;
             },
           },

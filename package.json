@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Juego de tenis arcade 3D con Three.js, física determinista Magnus, IA táctica y Modo Carrera Top 100 ATP.",
+  "description": "Juego de tenis arcade 2D de perspectiva broadcast estilo Tiebreak con habilidades arcade estilo Inazuma, Carrera Inmersiva, Modo Historia El Último Set y multijugador P2P WebRTC.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

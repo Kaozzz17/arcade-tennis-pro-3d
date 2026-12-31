@@ -37,6 +37,7 @@ export type MatchContextType =
   | 'demo'
   | 'quick'
   | 'career'
+  | 'historia'
   | 'exhibition'
   | 'drill'
   | 'multijugador';
@@ -58,6 +59,8 @@ export type TournamentTier =
 export type ScreenId =
   | 'principal'
   | 'rapido'
+  | 'historia'
+  | 'casa'
   | 'crear_jugador'
   | 'carrera'
   | 'torneo'
@@ -198,6 +201,8 @@ export interface MatchConfig {
   tournamentTier?: TournamentTier;
   roundName?: string;
   matchSeed?: number;
+  /** Habilidades arcade (estilo Inazuma). Desactivadas por defecto en competitivo P2P. */
+  tecnicasPermitidas?: boolean;
 }
 
 export interface BallState {
@@ -499,6 +504,19 @@ export interface GameInputState {
   anyConfirmPressed: boolean;
   gamepadConnected: boolean;
   gamepadName: string;
+  /** Puntero normalizado del ratón sobre la pista: -1..1 en ambos ejes. */
+  punteroX?: number;
+  punteroY?: number;
+  /** Golpe elegido con la rueda del ratón para el clic izquierdo. */
+  golpeRaton?: ShotType;
+  /** El botón izquierdo del ratón está gestionando el golpe actual. */
+  ratonGolpe?: boolean;
+  /** Delta acumulado de la rueda en este sondeo (para menús/minijuegos). */
+  ruedaDelta?: number;
+  /** Ranura de técnica arcade seleccionada con las teclas 1-3 (0..2). */
+  tecnicaSlot?: number;
+  /** Enter: saltar la animación corta de técnica / cartel de golpe. */
+  skipPressed?: boolean;
 }
 
 export interface MatchSummary {

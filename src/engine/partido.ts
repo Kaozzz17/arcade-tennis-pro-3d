@@ -1096,17 +1096,20 @@ export class TennisMatch {
       actor.charging = true;
       actor.charge = Math.min(1, actor.charge + dt * 1.45);
       actor.isPowerShot = actor.charge >= ESTAMINA.UMBRAL_CARGA_POTENTE;
-      actor.chargeShotType = input.lobHeld
-        ? input.downHeld
-          ? 'drop'
-          : 'lob'
-        : input.sliceHeld
-          ? 'slice'
-          : input.topspinHeld
+      actor.chargeShotType =
+        input.ratonGolpe && input.golpeRaton
+          ? input.golpeRaton
+          : input.lobHeld
             ? input.downHeld
+              ? 'drop'
+              : 'lob'
+            : input.sliceHeld
               ? 'slice'
-              : 'topspin'
-            : 'flat';
+              : input.topspinHeld
+                ? input.downHeld
+                  ? 'slice'
+                  : 'topspin'
+                : 'flat';
 
       // Cargar golpes potentes consume stamina
       if (actor.isPowerShot) {
@@ -1155,8 +1158,14 @@ export class TennisMatch {
     const resolverGolpe = (): { shot: ShotType; aimX: number; aimY: number } => {
       // El tipo de golpe se fija al cargar (chargeShotType), no al soltar: así
       // soltar S antes que K no convierte un cortado en liftado.
-      let shot: ShotType = actor.chargeShotType;
-      if (actor.charge <= 0) {
+      const usarRaton = Boolean(
+        input.ratonGolpe &&
+          input.golpeRaton &&
+          input.punteroX !== undefined &&
+          input.punteroY !== undefined,
+      );
+      let shot: ShotType = input.ratonGolpe && input.golpeRaton ? input.golpeRaton : actor.chargeShotType;
+      if (actor.charge <= 0 && !input.ratonGolpe) {
         if (input.sliceReleased) shot = 'slice';
         else if (input.topspinReleased) shot = input.downHeld ? 'slice' : 'topspin';
         else if (input.lobReleased) shot = input.downHeld ? 'drop' : 'lob';
@@ -1179,6 +1188,18 @@ export class TennisMatch {
         shot = 'volley';
       }
       const halfX = this.config.mode === 'doubles' ? COURT.DOUBLES_HALF_X : COURT.SINGLES_HALF_X;
+      if (usarRaton) {
+        // Puntería con ratón: el puntero sobre la pista fija el punto de destino.
+        const px = clamp(input.punteroX ?? 0, -1, 1);
+        const py = clamp(input.punteroY ?? 0, -1, 1);
+        const mouseX = clamp(px * (halfX - 0.35), -halfX + 0.12, halfX - 0.12);
+        const fraccionProfundidad = clamp(0.5 - py * 0.5, 0, 1);
+        const profMax =
+          shot === 'drop' ? 3.6 : shot === 'lob' ? COURT.HALF_Y - 1.2 : COURT.HALF_Y - 0.7;
+        const profundidad = 2.4 + fraccionProfundidad * (profMax - 2.4);
+        const mouseY = actor.team === 0 ? -profundidad : profundidad;
+        return { shot, aimX: mouseX, aimY: mouseY };
+      }
       const aimX = clamp(input.moveX * (halfX - 0.35), -halfX + 0.12, halfX - 0.12);
       const profundidad =
         shot === 'drop'

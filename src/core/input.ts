@@ -1,4 +1,7 @@
-import type { GameInputState } from '../types/game';
+import type { GameInputState, ShotType } from '../types/game';
+
+/** Orden de golpes que cicla la rueda del ratón para el clic izquierdo. */
+export const GOLPES_RUEDA_RATON: readonly ShotType[] = ['flat', 'topspin', 'slice', 'lob', 'drop'];
 
 interface EntradaMando {
   moveX: number;
@@ -110,6 +113,11 @@ export class InputManager {
   private mouseRightPressed = false;
   private mouseLeftReleased = false;
   private mouseRightReleased = false;
+  private ratonGolpe = false;
+  private golpeRaton: ShotType = 'flat';
+  private ruedaDelta = 0;
+  private punteroX = 0;
+  private punteroY = 0;
   private botonesMandoPrevios: boolean[] = [];
   private identidadMandoPrevia = '';
   private indiceMando: number | null = null;
@@ -168,6 +176,7 @@ export class InputManager {
     if (e.button === 0) {
       if (!this.mouseLeftHeld) this.mouseLeftPressed = true;
       this.mouseLeftHeld = true;
+      this.ratonGolpe = true;
     } else if (e.button === 2) {
       if (!this.mouseRightHeld) this.mouseRightPressed = true;
       this.mouseRightHeld = true;
@@ -187,6 +196,38 @@ export class InputManager {
   private readonly onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
   };
+
+  private readonly onPointerMove = (e: MouseEvent): void => {
+    const el = this.attachedElement;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dentro =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+    if (!dentro) return;
+    this.punteroX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+    this.punteroY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+  };
+
+  private readonly onWheel = (e: WheelEvent): void => {
+    if (!this.enabled) return;
+    e.preventDefault();
+    this.ruedaDelta += e.deltaY;
+    if (Math.abs(e.deltaY) < 1) return;
+    const actual = GOLPES_RUEDA_RATON.indexOf(this.golpeRaton);
+    const paso = e.deltaY > 0 ? 1 : -1;
+    const siguiente =
+      (actual + paso + GOLPES_RUEDA_RATON.length) % GOLPES_RUEDA_RATON.length;
+    this.golpeRaton = GOLPES_RUEDA_RATON[siguiente] ?? 'flat';
+  };
+
+  /** Golpe seleccionado con la rueda del ratón (para HUD). */
+  getGolpeRaton(): ShotType {
+    return this.golpeRaton;
+  }
 
   private readonly onBlur = (): void => {
     for (const code of this.keys) this.releasedKeys.add(code);
@@ -208,6 +249,8 @@ export class InputManager {
     window.addEventListener('gamepadconnected', this.alConectarMando);
     window.addEventListener('gamepaddisconnected', this.alDesconectarMando);
     surfaceEl.addEventListener('mousedown', this.onMouseDown);
+    surfaceEl.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('mousemove', this.onPointerMove);
     window.addEventListener('mouseup', this.onMouseUp);
     surfaceEl.addEventListener('contextmenu', this.onContextMenu);
   }
@@ -218,9 +261,11 @@ export class InputManager {
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('gamepadconnected', this.alConectarMando);
     window.removeEventListener('gamepaddisconnected', this.alDesconectarMando);
+    window.removeEventListener('mousemove', this.onPointerMove);
     window.removeEventListener('mouseup', this.onMouseUp);
     if (this.attachedElement) {
       this.attachedElement.removeEventListener('mousedown', this.onMouseDown);
+      this.attachedElement.removeEventListener('wheel', this.onWheel);
       this.attachedElement.removeEventListener('contextmenu', this.onContextMenu);
       this.attachedElement = null;
     }
@@ -342,6 +387,13 @@ export class InputManager {
     this.mouseRightPressed = false;
     this.mouseLeftReleased = false;
     this.mouseRightReleased = false;
+    if (!this.mouseLeftHeld && !this.mouseLeftReleased) this.ratonGolpe = false;
+    const ruedaDelta = this.ruedaDelta;
+    this.ruedaDelta = 0;
+    let tecnicaSlot: number | undefined;
+    if (this.pressedKeys.has('Digit1')) tecnicaSlot = 0;
+    else if (this.pressedKeys.has('Digit2')) tecnicaSlot = 1;
+    else if (this.pressedKeys.has('Digit3')) tecnicaSlot = 2;
 
     return {
       moveX,
@@ -370,6 +422,13 @@ export class InputManager {
       anyConfirmPressed,
       gamepadConnected,
       gamepadName,
+      punteroX: this.punteroX,
+      punteroY: this.punteroY,
+      golpeRaton: this.golpeRaton,
+      ratonGolpe: this.ratonGolpe || this.mouseLeftReleased,
+      ruedaDelta,
+      tecnicaSlot,
+      skipPressed: this.pressedKeys.has('Enter'),
     };
   }
 }

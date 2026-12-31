@@ -51,6 +51,8 @@ export interface QuickDraft {
   difficulty: DifficultyId;
   formatId: MatchFormatId;
   mode: MatchMode;
+  /** Habilidades arcade (Espíritu y técnicas): opcionales en partido rápido. */
+  tecnicas: boolean;
 }
 
 export interface MultiplayerUIState {
@@ -294,17 +296,20 @@ export class ScreenManager {
     this.root.innerHTML = `
       <div class="menu-backdrop hero-mode">
         <div class="hero-stack">
-          <div class="hero-eyebrow">CIRCUITO ATP · TEMPORADA EN JUEGO</div>
-          <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO 3D</span></h1>
+          <div class="hero-eyebrow">TENIS ARCADE 2D · PERSPECTIVA BROADCAST · TRIPLE CONTROL</div>
+          <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO 2D</span></h1>
           <p class="hero-subtitle">
-            Entra a pista. Lee el bote, elige el efecto y juega cada punto con tus propias manos.
+            Peloteo pesado estilo Tiebreak, saque con redondel, técnicas con Espíritu estilo Inazuma
+            y una historia por el último set del club de barrio.
           </p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary btn-lg" data-nav="rapido">Jugar rápido</button>
-            <button type="button" class="btn btn-lg" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
+            <button type="button" class="btn btn-gold btn-lg" data-nav="historia">Modo Historia · El Último Set</button>
+            <button type="button" class="btn btn-lg" data-nav="casa">Mi casa · Carrera inmersiva</button>
+            <button type="button" class="btn btn-cyan" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
               ${hasCareer ? `Carrera · #${p?.rank ?? 250}` : 'Crear carrera'}
             </button>
-            <button type="button" class="btn btn-cyan" data-nav="multijugador">Multijugador</button>
+            <button type="button" class="btn" data-nav="multijugador">Multijugador P2P</button>
             <button type="button" class="btn" data-nav="como_jugar">Controles y tutorial</button>
           </div>
           <div class="hero-footer-links">
@@ -393,6 +398,14 @@ export class ScreenManager {
                       .join('')}
                   </select>
                 </div>
+                <div class="field">
+                  <label>Habilidades Arcade (Espíritu y técnicas)</label>
+                  <div class="segmented">
+                    <button type="button" class="seg-btn ${d.tecnicas ? 'active' : ''}" data-tecnicas="on">Activadas</button>
+                    <button type="button" class="seg-btn ${!d.tecnicas ? 'active' : ''}" data-tecnicas="off">Desactivadas</button>
+                  </div>
+                  <div class="inline-note">Opcionales en partido rápido y carrera. Desactivadas siempre en competitivo P2P.</div>
+                </div>
               </div>
 
               <div class="card">
@@ -438,6 +451,11 @@ export class ScreenManager {
     });
     this.root.querySelector('[data-ref="formatSel"]')?.addEventListener('change', (e) => {
       actions.updateQuickDraft({ formatId: (e.target as HTMLSelectElement).value as MatchFormatId });
+    });
+    this.root.querySelectorAll('[data-tecnicas]').forEach((el) => {
+      el.addEventListener('click', () =>
+        actions.updateQuickDraft({ tecnicas: (el as HTMLElement).dataset.tecnicas === 'on' }),
+      );
     });
     this.root.querySelector('[data-action="playQuick"]')?.addEventListener('click', () => {
       actions.startQuickMatch();
@@ -1376,22 +1394,29 @@ export class ScreenManager {
                 <tbody>
                   <tr><td>Moverse / Apuntar saque</td><td>WASD / Flechas</td><td>Stick izq / D-Pad</td></tr>
                   <tr><td>Sprint</td><td>SHIFT</td><td>LT / RT</td></tr>
-                  <tr><td>Plano / Smash</td><td>J / Click Izq</td><td>A / X</td></tr>
-                  <tr><td>Liftado (Topspin)</td><td>K / Click Der</td><td>B</td></tr>
+                  <tr><td>Plano / Smash (mantén y suelta en verde)</td><td>J</td><td>A</td></tr>
+                  <tr><td>Liftado (Topspin)</td><td>K</td><td>B</td></tr>
                   <tr><td>Cortado (Slice)</td><td>S/↓ + K</td><td>Abajo + B</td></tr>
                   <tr><td>Globo (Lob)</td><td>L</td><td>Y</td></tr>
                   <tr><td>Dejada (Drop Shot)</td><td>S/↓ + L</td><td>Abajo + Y</td></tr>
+                  <tr><td>Golpe con ratón + puntería</td><td>Click Izq (apunta con el cursor)</td><td>—</td></tr>
+                  <tr><td>Liftado con ratón</td><td>Click Der</td><td>—</td></tr>
+                  <tr><td>Elegir golpe del clic izquierdo</td><td>Rueda del ratón (cicla Plano, Topspin, Slice, Globo, Dejada)</td><td>—</td></tr>
                   <tr><td>Estirada acrobática</td><td>E</td><td>RB</td></tr>
-                  <tr><td>Golpe Especial (CON ≥ 60%)</td><td>ESPACIO</td><td>LB</td></tr>
-                  <tr><td>Orden Dobles / Saque y Volea</td><td>Q</td><td>R3 / Select</td></tr>
-                  <tr><td>Cambiar Cámara 3D</td><td>V</td><td>L3</td></tr>
-                  <tr><td>Ojo de Halcón (3/set)</td><td>C</td><td>D-Pad Der</td></tr>
+                  <tr><td>Elegir técnica arcade (ranuras 1-3)</td><td>1 / 2 / 3</td><td>—</td></tr>
+                  <tr><td>Ciclar técnica equipada en individuales</td><td>Q</td><td>Back / Select</td></tr>
+                  <tr><td>Lanzar técnica / cargar técnica de saque</td><td>ESPACIO</td><td>LB</td></tr>
+                  <tr><td>Orden dobles / Saque y volea</td><td>Q (dobles o saque)</td><td>Back / Select</td></tr>
+                  <tr><td>Cambiar cámara (Pro / Broadcast / Baja)</td><td>V</td><td>L3</td></tr>
+                  <tr><td>Ojo de Halcón</td><td>C</td><td>R3</td></tr>
                   <tr><td>Silenciar / Pausa</td><td>M / ESC</td><td>— / Start</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="inline-note">
-              Mantén pulsado el botón de golpe para cargar un <strong>Power Shot</strong> (más velocidad, ventana PERFECTO más estrecha). Pulsación corta = <strong>Control Shot</strong> (máxima precisión). ¡Cargar antes genera el aro Virtua Tennis!
+              <strong>Peloteo:</strong> mantén pulsado el golpe y suelta cuando la aguja cruce el verde del medidor estirado (solo visible en el peloteo).
+              <strong>Saque Tiebreak:</strong> durante el saque solo verás un redondel cerrándose sobre la bola; mantén pulsado y suelta cuando el aro toque el verde. Si el aro se cierra del todo, el saque sale tarde y penalizado.
+              <strong>Técnicas:</strong> la barra de Espíritu se llena peloteando, con golpes perfectos y remontadas. Triángulo elemental: Fuego &gt; Bosque &gt; Viento &gt; Fuego. Si ambos lanzan técnica a la vez salta un choque de pulsaciones. Desactivadas en P2P competitivo; opcionales en partido rápido y carrera.
             </div>
           </div>
         </div>
