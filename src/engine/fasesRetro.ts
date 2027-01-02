@@ -48,6 +48,7 @@ export interface VistaFasesRetro {
   clutch: boolean;
   factorRadio: number;
   equipoHumano: 0 | 1;
+  puntoImpacto: { x: number; y: number } | null;
 }
 
 export interface ResultadoFaseGolpe {
@@ -71,7 +72,7 @@ export const FASE_RETRO = {
   /** Distancia en unidades de pista a la que se congela el partido al llegar la bola. */
   RADIO_LLEGADA: 1.35,
   /** Radio base de la bola grande de la Fase 2 (fracción del ancho). */
-  BOLA_GRANDE_RADIO: 0.085,
+  BOLA_GRANDE_RADIO: 0.16,
   BOLA_GRANDE_IMPACTO_X: 0.5,
   BOLA_GRANDE_IMPACTO_Y: 0.76,
   BOLA_GRANDE_INICIO_X: 0.5,
@@ -257,6 +258,7 @@ export class SistemaFasesRetro {
   private impactoInicioX = 0;
   private impactoInicioY = 0;
   private impactoBola: BolaGrandeGeometria | null = null;
+  private puntoImpacto: { x: number; y: number } | null = null;
 
   get activa(): boolean {
     return this.fase !== 'en_juego';
@@ -291,6 +293,7 @@ export class SistemaFasesRetro {
     this.impactoInicioX = 0;
     this.impactoInicioY = 0;
     this.impactoBola = null;
+    this.puntoImpacto = null;
   }
 
   vista(): VistaFasesRetro {
@@ -312,6 +315,7 @@ export class SistemaFasesRetro {
       clutch: this.clutch,
       factorRadio: this.factorRadio,
       equipoHumano: this.equipoActor,
+      puntoImpacto: this.puntoImpacto,
     };
   }
 
@@ -343,6 +347,7 @@ export class SistemaFasesRetro {
     this.impactoInicioX = 0;
     this.impactoInicioY = 0;
     this.impactoBola = null;
+    this.puntoImpacto = null;
 
     // Postura neutra: el jugador queda parado con la raqueta baja durante la pausa total.
     actor.vx = 0;
@@ -438,6 +443,7 @@ export class SistemaFasesRetro {
     this.impactoInicioX = 0;
     this.impactoInicioY = 0;
     this.impactoBola = null;
+    this.puntoImpacto = null;
     this.recalcularObjetivo(0, 0);
   }
 
@@ -484,6 +490,7 @@ export class SistemaFasesRetro {
     this.impactoInicioX = 0;
     this.impactoInicioY = 0;
     this.impactoBola = null;
+    this.puntoImpacto = null;
     this.recalcularObjetivo(this.potencia, this.direccion);
   }
 
@@ -526,6 +533,7 @@ export class SistemaFasesRetro {
     this.impactoInicioX = x;
     this.impactoInicioY = y;
     this.impactoBola = { ...bola };
+    this.puntoImpacto = { x, y };
     return true;
   }
 
@@ -552,6 +560,7 @@ export class SistemaFasesRetro {
   impactoCancelar(): void {
     this.impactoArrastrando = false;
     this.impactoBola = null;
+    this.puntoImpacto = null;
   }
 
   /** Avanza la bola grande; si llega al punto de impacto sin tocarla, resuelve como fallo. */

@@ -29,8 +29,6 @@ type AvisoSink = (
 export class MatchHUD {
   private readonly root: HTMLElement;
   private built = false;
-  private botonRetar: HTMLButtonElement | null = null;
-  private botonCamara: HTMLButtonElement | null = null;
   private botonAudio: HTMLButtonElement | null = null;
   private botonPausa: HTMLButtonElement | null = null;
   private callbacks: HudCallbacks | null = null;
@@ -47,22 +45,13 @@ export class MatchHUD {
   mount(callbacks: HudCallbacks): void {
     this.callbacks = callbacks;
     this.root.innerHTML = `
-      <div class="hud-mando-pill" data-ref="mando" aria-live="polite">
-        <span class="hud-mando-luz"></span><span>RATÓN / TÁCTIL · FASE 1: ARRASTRA ATRÁS · FASE 2: TOCA LA BOLA</span>
-      </div>
       <div class="hud-botones">
-        <button type="button" class="hud-mini-btn" data-ref="retar" title="Ojo de Halcón (C)">Ojo de Halcón</button>
-        <button type="button" class="hud-mini-btn" data-ref="camara" title="Cambiar cámara (V)">Cámara</button>
         <button type="button" class="hud-mini-btn" data-ref="audio" title="Silenciar (M)">Audio</button>
-        <button type="button" class="hud-mini-btn" data-ref="pausa" title="Pausa (Esc)">Pausa</button>
+        <button type="button" class="hud-mini-btn" data-ref="pausa" title="Pausa o salir (Esc)">Pausa</button>
       </div>
     `;
-    this.botonRetar = this.root.querySelector('[data-ref="retar"]');
-    this.botonCamara = this.root.querySelector('[data-ref="camara"]');
     this.botonAudio = this.root.querySelector('[data-ref="audio"]');
     this.botonPausa = this.root.querySelector('[data-ref="pausa"]');
-    this.botonRetar?.addEventListener('click', () => this.callbacks?.onChallenge());
-    this.botonCamara?.addEventListener('click', () => this.callbacks?.onToggleCamera());
     this.botonAudio?.addEventListener('click', () => this.callbacks?.onToggleMute());
     this.botonPausa?.addEventListener('click', () => this.callbacks?.onPause());
     this.built = true;
@@ -89,14 +78,6 @@ export class MatchHUD {
 
   update(_partido: TennisMatch, _dt: number, opts: HudUpdateOptions): void {
     if (!this.built) return;
-    if (this.botonCamara) {
-      const etiqueta: Record<CameraMode, string> = {
-        pro: 'Pro',
-        broadcast: 'Broadcast',
-        low: 'Baja',
-      };
-      this.botonCamara.textContent = `Cámara · ${etiqueta[opts.camera]}`;
-    }
     if (this.botonAudio) {
       this.botonAudio.textContent = opts.muted ? 'Silencio' : 'Audio';
     }

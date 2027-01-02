@@ -8,8 +8,9 @@
   width: 100%;
   height: 100%;
   display: block;
-  background: #050b16;
+  background: #48add0;
   touch-action: none;
+  overscroll-behavior: none;
 }
 
 .app-root {
@@ -86,6 +87,31 @@
   background: rgba(30, 41, 59, 0.95);
   border-color: rgba(163, 230, 53, 0.7);
   transform: translateY(-1px);
+}
+
+.hud-root .hud-botones {
+  top: 10px;
+  right: 10px;
+  bottom: auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+  max-width: none;
+}
+
+.hud-root .hud-mini-btn {
+  padding: 4px 8px;
+  border: 1px solid rgba(226, 238, 245, 0.55);
+  border-radius: 4px;
+  background: rgba(5, 18, 28, 0.78);
+  box-shadow: none;
+  font-size: 0.66rem;
+  letter-spacing: 0.02em;
+}
+
+.hud-root .hud-mini-btn:hover {
+  background: rgba(19, 53, 68, 0.92);
+  border-color: #d7e3ed;
+  transform: none;
 }
 
 /* ==================== OVERLAYS (Historia e Inmersión) ==================== */
@@ -1779,15 +1805,14 @@
 
 /* Ajustes responsive del HUD de botones */
 @media (max-width: 720px) {
-  .hud-botones {
-    max-width: 60vw;
-    right: 10px;
-    bottom: 10px;
+  .hud-root .hud-botones {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
   }
-  .hud-mando-pill {
-    top: auto;
-    bottom: 62px;
-    font-size: 0.64rem;
+  .hud-root .hud-mini-btn {
+    padding: 4px 6px;
+    font-size: 0.6rem;
   }
   .hist-dialogo-zona {
     flex-direction: column;
