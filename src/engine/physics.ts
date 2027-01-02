@@ -13,14 +13,25 @@ import type {
 // se configuran al construir el motor y los comparten simulación, solver e IA.
 let gravedadMutador = 1;
 let radioBolaMutador: number = COURT.BALL_RADIUS;
+let factorRadioPresion = 1;
 
 export function configurarMutadoresFisica(mutadores?: MutadoresPartido): void {
   gravedadMutador = mutadores?.gravedadLunar ? 0.42 : 1;
   radioBolaMutador = mutadores?.bolaGigante ? COURT.BALL_RADIUS * 1.85 : COURT.BALL_RADIUS;
+  factorRadioPresion = 1;
+}
+
+/** Factor de tamaño de bola en puntos clutch (más pequeña); 1 fuera de presión. */
+export function configurarFactorRadioPresion(factor: number): void {
+  factorRadioPresion = Number.isFinite(factor) ? Math.max(0.7, Math.min(1.2, factor)) : 1;
+}
+
+export function getFactorRadioPresion(): number {
+  return factorRadioPresion;
 }
 
 export function getRadioBola(): number {
-  return radioBolaMutador;
+  return radioBolaMutador * factorRadioPresion;
 }
 
 export interface BounceEvent {
@@ -104,7 +115,7 @@ export function evaluateLineCall(
   serveTargetTeam: 0 | 1,
 ): { inBounds: boolean; distCm: number } {
   const b = getCourtBounds(mode, isServe, serveBox, serveTargetTeam);
-  const tol = radioBolaMutador * 0.72;
+  const tol = getRadioBola() * 0.72;
 
   const dxIn = Math.min(x - (b.minX - tol), b.maxX + tol - x);
   const dyIn = Math.min(y - (b.minY - tol), b.maxY + tol - y);
@@ -279,8 +290,9 @@ export function stepBallPhysics(
     }
 
     // Ground bounce at z = BALL_RADIUS (o radio mutado por Bola Gigante)
-    if (ball.z <= radioBolaMutador && ball.vz < 0) {
-      ball.z = radioBolaMutador;
+    const radioSuelo = getRadioBola();
+    if (ball.z <= radioSuelo && ball.vz < 0) {
+      ball.z = radioSuelo;
       const impactSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
 
       const bote = calcularBote(ball.vx, ball.vy, ball.vz, ball.spinX, ball.spinY, surf);
@@ -431,7 +443,7 @@ function resolverVelocidadParaTiempo(
   let vx = dx / vuelo;
   let vy = dy / vuelo;
   let vz =
-    (radioBolaMutador - params.startZ + 0.5 * gravedad * vuelo * vuelo) / vuelo;
+    (getRadioBola() - params.startZ + 0.5 * gravedad * vuelo * vuelo) / vuelo;
 
   let simulacion = simularVueloLibre(
     {
@@ -451,7 +463,7 @@ function resolverVelocidadParaTiempo(
   for (let i = 0; i < FISICA_BOLA.ITERACIONES_SOLVER; i += 1) {
     vx -= (simulacion.x - params.targetX) / vuelo;
     vy -= (simulacion.y - params.targetY) / vuelo;
-    vz -= (simulacion.z - radioBolaMutador) / vuelo;
+    vz -= (simulacion.z - getRadioBola()) / vuelo;
 
     simulacion = simularVueloLibre(
       {
@@ -632,8 +644,9 @@ export function predictBallLanding(
       }
     }
 
-    if (z <= radioBolaMutador && vz < 0) {
-      z = radioBolaMutador;
+    const radioPred = getRadioBola();
+    if (z <= radioPred && vz < 0) {
+      z = radioPred;
       if (!bounced) {
         bounced = true;
         bounceX = x;

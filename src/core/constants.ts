@@ -572,12 +572,17 @@ export const MAX_UPGRADE_LEVEL = 8;
 export const PHYSIO_COST_NORMAL = 380;
 export const PHYSIO_COST_INJURED = 550;
 
+/**
+ * Los 5 atributos clave del jugador estilo Retro Slam. Se mantienen las claves
+ * históricas del guardado Zod (pot/pre/saq/vel/res) para no romper partidas:
+ * pre = Efecto (spin + precisión), saq = Concentración (saque + clutch), res = Físico.
+ */
 export const STAT_LABELS: Record<StatKey, string> = {
   pot: 'Potencia',
-  pre: 'Precisión',
-  saq: 'Saque',
+  pre: 'Efecto',
+  saq: 'Concentración',
   vel: 'Velocidad',
-  res: 'Resistencia',
+  res: 'Físico',
 };
 
 export const RACKETS: Record<RacketId, RacketDef> = {

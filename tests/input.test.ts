@@ -1,116 +1,145 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InputManager } from '../src/core/input';
 
-function crearMandoMock() {
-  const ejes = [0, 0];
-  const botones = Array.from({ length: 16 }, () =>
-    ({ pressed: false, touched: false, value: 0 }) as GamepadButton,
-  );
-  const mando = {
-    get axes() {
-      return ejes;
-    },
-    get buttons() {
-      return botones;
-    },
-    connected: true,
-    id: 'Mando de prueba',
-    index: 0,
-    mapping: 'standard',
-    timestamp: 0,
-  } as unknown as Gamepad;
+type Handler = (ev: unknown) => void;
 
-  const establecerBoton = (indice: number, valor: number): void => {
-    botones[indice] = {
-      pressed: valor > 0.5,
-      touched: valor > 0,
-      value: valor,
-    } as GamepadButton;
+function crearEntornoPointer(rect = { left: 0, top: 0, width: 640, height: 360 }) {
+  const handlers = new Map<string, Handler[]>();
+  const add = (tipo: string, fn: Handler): void => {
+    const lista = handlers.get(tipo) ?? [];
+    lista.push(fn);
+    handlers.set(tipo, lista);
   };
-
-  return { mando, establecerBoton };
+  const remove = (tipo: string, fn: Handler): void => {
+    handlers.set(
+      tipo,
+      (handlers.get(tipo) ?? []).filter((h) => h !== fn),
+    );
+  };
+  const fakeWindow = { addEventListener: add, removeEventListener: remove };
+  vi.stubGlobal('window', fakeWindow);
+  const el = {
+    style: {} as Record<string, string>,
+    getBoundingClientRect: () => rect,
+    addEventListener: add,
+    removeEventListener: remove,
+    setPointerCapture: () => undefined,
+    releasePointerCapture: () => undefined,
+    hasPointerCapture: () => false,
+  };
+  const input = new InputManager();
+  input.attach(el as unknown as HTMLElement);
+  const disparar = (tipo: string, ev: Record<string, unknown>): void => {
+    for (const fn of handlers.get(tipo) ?? []) fn(ev);
+  };
+  const pointer = (tipo: string, clientX: number, clientY: number, pointerId = 1): void => {
+    disparar(tipo, {
+      pointerId,
+      pointerType: 'mouse',
+      button: 0,
+      clientX,
+      clientY,
+      preventDefault: () => undefined,
+    });
+  };
+  return { input, pointer, el };
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-describe('entrada de mando estándar', () => {
-  it('mantiene el estado y emite una sola pulsación y liberación por borde', () => {
-    const { mando, establecerBoton } = crearMandoMock();
-    vi.stubGlobal('navigator', { getGamepads: () => [mando] });
-    const entrada = new InputManager();
+describe('controles pointer (ratón y táctil)', () => {
+  it('tocar la parte superior de la bola ejecuta un topspin', () => {
+    const { input, pointer } = crearEntornoPointer();
+    input.setContextoCombate({ bola: { x: 0.5, y: 0.5, r: 0.03 }, esSaque: false });
+    pointer('pointerdown', 320, 150);
+    pointer('pointerup', 320, 150);
+    const estado = input.poll();
+    expect(estado.topspinReleased).toBe(true);
+    expect(estado.golpeRaton).toBe('topspin');
+    expect(estado.ratonGolpe).toBe(true);
+    expect(estado.punteroX).toBeTypeOf('number');
+    expect(estado.gamepadConnected).toBe(false);
+  });
 
-    establecerBoton(0, 1);
-    const pulsado = entrada.poll();
-    expect(pulsado.flatHeld).toBe(true);
-    expect(pulsado.flatPressed).toBe(true);
+  it('tocar los laterales ejecuta slice y la parte inferior dejada/backspin', () => {
+    const { input, pointer } = crearEntornoPointer();
+    input.setContextoCombate({ bola: { x: 0.5, y: 0.5, r: 0.03 }, esSaque: false });
+    pointer('pointerdown', 365, 180);
+    pointer('pointerup', 365, 180);
+    const lateral = input.poll();
+    expect(lateral.sliceReleased).toBe(true);
+    expect(lateral.golpeRaton).toBe('slice');
 
-    const mantenido = entrada.poll();
-    expect(mantenido.flatHeld).toBe(true);
-    expect(mantenido.flatPressed).toBe(false);
-    expect(mantenido.flatReleased).toBe(false);
+    pointer('pointerdown', 320, 212);
+    pointer('pointerup', 320, 212);
+    const abajo = input.poll();
+    expect(abajo.lobReleased).toBe(true);
+    expect(abajo.downHeld).toBe(true);
+    expect(abajo.golpeRaton).toBe('drop');
+  });
 
-    establecerBoton(0, 0);
-    const soltado = entrada.poll();
-    expect(soltado.flatHeld).toBe(false);
+  it('mantener y arrastrar hacia atrás carga potencia y soltar golpea con puntería', () => {
+    const { input, pointer } = createSetup();
+    pointer('pointerdown', 500, 120);
+    pointer('pointermove', 250, 250, 1);
+    const cargando = input.poll();
+    expect(cargando.flatHeld).toBe(true);
+    expect(cargando.ratonGolpe).toBe(true);
+    expect(cargando.punteroX).toBeLessThan(0);
+    pointer('pointerup', 250, 250);
+    const soltado = input.poll();
     expect(soltado.flatReleased).toBe(true);
-
-    expect(entrada.poll().flatReleased).toBe(false);
+    expect(soltado.flatHeld).toBe(false);
   });
 
-  it('asigna botones, cruceta, gatillos y eje analógico según el estándar', () => {
-    const { mando, establecerBoton } = crearMandoMock();
-    const gamepads: Array<Gamepad | null> = [mando];
-    vi.stubGlobal('navigator', { getGamepads: () => gamepads });
-    const entrada = new InputManager();
+  it('deslizar hacia arriba sobre la bola elige globo y fuera de la bola sube a la red', () => {
+    const { input, pointer } = crearEntornoPointer();
+    input.setContextoCombate({ bola: { x: 0.5, y: 0.5, r: 0.03 }, esSaque: false });
+    pointer('pointerdown', 320, 185);
+    pointer('pointermove', 320, 80, 1);
+    pointer('pointerup', 320, 80);
+    const globo = input.poll();
+    expect(globo.lobReleased).toBe(true);
+    expect(globo.golpeRaton).toBe('lob');
 
-    establecerBoton(1, 1);
-    establecerBoton(2, 1);
-    establecerBoton(3, 1);
-    establecerBoton(4, 1);
-    establecerBoton(5, 1);
-    establecerBoton(8, 1);
-    establecerBoton(9, 1);
-    establecerBoton(10, 1);
-    establecerBoton(11, 1);
-    establecerBoton(13, 1);
-    establecerBoton(7, 0.6);
-    (mando.axes as number[])[0] = 0.6;
-
-    const estado = entrada.poll();
-    expect(estado.topspinHeld).toBe(true);
-    expect(estado.topspinPressed).toBe(true);
-    expect(estado.sliceHeld).toBe(true);
-    expect(estado.lobHeld).toBe(true);
-    expect(estado.specialPressed).toBe(true);
-    expect(estado.divePressed).toBe(true);
-    expect(estado.orderPressed).toBe(true);
-    expect(estado.pausePressed).toBe(true);
-    expect(estado.cameraPressed).toBe(true);
-    expect(estado.challengePressed).toBe(true);
-    expect(estado.sprint).toBe(true);
-    expect(estado.moveX).toBeGreaterThan(0);
-    expect(estado.moveY).toBeGreaterThan(0);
-    expect(estado.gamepadConnected).toBe(true);
-    expect(estado.gamepadName).toBe('Mando de prueba');
-
-    gamepads[0] = null;
-    const desconectado = entrada.poll();
-    expect(desconectado.gamepadConnected).toBe(false);
-    expect(desconectado.flatHeld).toBe(false);
-    expect(desconectado.moveX).toBe(0);
-    expect(desconectado.moveY).toBe(0);
+    // Swipe rápido hacia arriba lejos de la bola: subida a la red (moveY negativo).
+    pointer('pointerdown', 100, 300);
+    pointer('pointermove', 100, 100, 1);
+    pointer('pointerup', 100, 100);
+    const subida = input.poll();
+    expect(subida.moveY).toBeLessThan(-0.5);
+    expect(subida.flatReleased).toBe(false);
   });
 
-  it('ignora la deriva pequeña del stick dentro de la zona muerta', () => {
-    const { mando } = crearMandoMock();
-    (mando.axes as number[])[0] = 0.12;
-    (mando.axes as number[])[1] = -0.08;
-    vi.stubGlobal('navigator', { getGamepads: () => [mando] });
+  it('el saque usa el mismo gesto y el arrastre horizontal apunta', () => {
+    const { input, pointer } = crearEntornoPointer();
+    input.setContextoCombate({ bola: { x: 0.5, y: 0.8, r: 0.03 }, esSaque: true });
+    pointer('pointerdown', 420, 288);
+    pointer('pointermove', 500, 310, 1);
+    const cargando = input.poll();
+    expect(cargando.flatHeld).toBe(true);
+    expect(cargando.moveX).toBeGreaterThan(0.2);
+    pointer('pointerup', 500, 310);
+    expect(input.poll().flatReleased).toBe(true);
+  });
 
-    const estado = new InputManager().poll();
+  it('ignora por completo el gamepad aunque el navegador exponga un mando pulsado', () => {
+    const botones = Array.from({ length: 16 }, () => ({ pressed: true, value: 1 }));
+    vi.stubGlobal('navigator', {
+      getGamepads: () => [{ connected: true, id: 'Mando', index: 0, axes: [1, 1], buttons: botones }],
+    });
+    const { input } = crearEntornoPointer();
+    const estado = input.poll();
+    expect(estado.gamepadConnected).toBe(false);
+    expect(estado.gamepadName).toBe('');
+    expect(estado.flatHeld).toBe(false);
     expect(estado.moveX).toBe(0);
-    expect(estado.moveY).toBe(0);
   });
 });
+
+function createSetup() {
+  return crearEntornoPointer();
+}

@@ -17,6 +17,23 @@ export function clamp(val: number, min: number, max: number): number {
 }
 
 /**
+ * Energía real del jugador: amarillo (stamina < 55) rinde al 75 % y rojo (< 25) al 50 %
+ * en potencia, velocidad y efecto. Por encima del umbral rinde al 100 %.
+ */
+export function getEnergyFactor(stamina: number): number {
+  const s = Number.isFinite(stamina) ? clamp(stamina, 0, ESTAMINA.MAX) : ESTAMINA.MAX;
+  if (s < ESTAMINA.UMBRAL_CRITICO) return 0.5;
+  if (s < ESTAMINA.UMBRAL_BAJO) return 0.75;
+  return 1;
+}
+
+/** El atributo Físico (res) reduce el desgaste y acelera la recuperación (0.7x–1.3x). */
+export function getFitnessFactor(res: number): number {
+  const r = Number.isFinite(res) ? clamp(res, 0.2, 1.25) : 0.65;
+  return 0.7 + 0.5 * r;
+}
+
+/**
  * Factor de precisión combinado teniendo en cuenta la estadística del jugador,
  * la fatiga (< 55% stamina penaliza precisión y movilidad) y el desequilibrio postural.
  */
@@ -29,7 +46,8 @@ export function getPrecisionFactor(actor: Pick<ActorState, 'stats' | 'stamina' |
         ESTAMINA.PENALIZACION_PRECISION_MAX
       : 0;
   const posturePenalty = clamp(actor.offBalance ?? 0, 0, 1) * 0.22;
-  return clamp(basePre * (1 - fatiguePenalty - posturePenalty), 0.32, 1.2);
+  const energia = getEnergyFactor(stamina);
+  return clamp(basePre * (1 - fatiguePenalty - posturePenalty) * (0.78 + 0.22 * energia), 0.28, 1.2);
 }
 
 export function getMobilityFactor(actor: Pick<ActorState, 'stats' | 'stamina' | 'difficulty'>): number {
@@ -41,7 +59,10 @@ export function getMobilityFactor(actor: Pick<ActorState, 'stats' | 'stamina' | 
       ? ((ESTAMINA.UMBRAL_BAJO - stamina) / ESTAMINA.UMBRAL_BAJO) *
         ESTAMINA.PENALIZACION_MOVILIDAD_MAX
       : 0;
-  return clamp((0.68 + vel * 0.52) * diff.speed * (1 - staminaPenalty), 0.55, 1.55);
+  void staminaPenalty;
+  // La energía real ya aplica -25% (amarillo) / -50% (rojo) de forma directa.
+  const energia = getEnergyFactor(stamina);
+  return clamp((0.68 + vel * 0.52) * diff.speed * energia, 0.3, 1.55);
 }
 
 export interface AIDecision {

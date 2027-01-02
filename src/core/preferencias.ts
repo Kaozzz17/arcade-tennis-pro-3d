@@ -31,7 +31,22 @@ export interface PreferenciasJuego {
   cintaColor: string;
   raquetaColor: string;
   zapatillaColor: string;
+  /** Ajustes Retro Slam: partidos cortos, modo difícil, repeticiones y color de interfaz. */
+  partidosCortos: boolean;
+  modoDificil: boolean;
+  repeticiones: boolean;
+  colorInterfaz: string;
 }
+
+export const COLORES_INTERFAZ: readonly { hex: string; nombre: string }[] = [
+  { hex: '#22d3ee', nombre: 'Turquesa' },
+  { hex: '#d6fe00', nombre: 'Lima' },
+  { hex: '#fb923c', nombre: 'Coral' },
+  { hex: '#f472b6', nombre: 'Rosa' },
+  { hex: '#facc15', nombre: 'Dorado' },
+  { hex: '#a78bfa', nombre: 'Violeta' },
+  { hex: '#4ade80', nombre: 'Verde' },
+];
 
 export const TECLAS_POR_DEFECTO: Record<AccionTeclado, string> = {
   arriba: 'KeyW',
@@ -85,6 +100,10 @@ export function preferenciasPorDefecto(): PreferenciasJuego {
     cintaColor: '#d6fe00',
     raquetaColor: '#d6fe00',
     zapatillaColor: '#f8fafc',
+    partidosCortos: true,
+    modoDificil: false,
+    repeticiones: true,
+    colorInterfaz: '#22d3ee',
   };
 }
 
@@ -119,6 +138,13 @@ export function cargarPreferencias(): PreferenciasJuego {
         typeof parsed.raquetaColor === 'string' ? parsed.raquetaColor : base.raquetaColor,
       zapatillaColor:
         typeof parsed.zapatillaColor === 'string' ? parsed.zapatillaColor : base.zapatillaColor,
+      partidosCortos: parsed.partidosCortos !== false,
+      modoDificil: Boolean(parsed.modoDificil),
+      repeticiones: parsed.repeticiones !== false,
+      colorInterfaz:
+        typeof parsed.colorInterfaz === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.colorInterfaz)
+          ? parsed.colorInterfaz
+          : base.colorInterfaz,
     };
   } catch {
     return base;
@@ -141,6 +167,16 @@ export function aplicarPreferenciasDom(prefs: PreferenciasJuego): void {
   body.classList.toggle('texto-grande', prefs.textoGrande);
   body.classList.toggle('modo-daltonico', prefs.daltonico);
   body.classList.toggle('sin-movimiento', prefs.sinTemblor || prefs.sinDestellos);
+  // Color de interfaz personalizable: tiñe el acento principal de todos los menús y HUD.
+  const raiz = document.documentElement;
+  const color = /^#[0-9a-fA-F]{6}$/.test(prefs.colorInterfaz) ? prefs.colorInterfaz : '#22d3ee';
+  raiz.style.setProperty('--ui-accent', color);
+  raiz.style.setProperty('--lime', color);
+  raiz.style.setProperty('--lime-glow', color);
+  const r = parseInt(color.slice(1, 3), 16) || 34;
+  const g = parseInt(color.slice(3, 5), 16) || 211;
+  const b = parseInt(color.slice(5, 7), 16) || 238;
+  raiz.style.setProperty('--ui-accent-rgb', `${r}, ${g}, ${b}`);
 }
 
 /** Acepta las teclas alternativas históricas (flechas) sin perder el mapeo por defecto. */

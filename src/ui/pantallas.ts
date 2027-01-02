@@ -66,6 +66,7 @@ import {
   type EstadoMeta,
 } from '../core/meta';
 import {
+  COLORES_INTERFAZ,
   ETIQUETAS_ACCION,
   type AccionTeclado,
   type PreferenciasJuego,
@@ -126,6 +127,7 @@ export interface UIState {
 export interface ScreenActions {
   navigate: (screen: ScreenId) => void;
   abrirOnline: () => void;
+  abrirCarreraRetro: () => void;
   startQuickMatch: () => void;
   updateQuickDraft: (patch: Partial<QuickDraft>) => void;
   createCareer: (payload: {
@@ -347,37 +349,37 @@ export class ScreenManager {
     this.root.innerHTML = `
       <div class="menu-backdrop hero-mode">
         <div class="hero-stack">
-          <div class="hero-eyebrow">TENIS ARCADE 2D · PERSPECTIVA BROADCAST · TRIPLE CONTROL</div>
-          <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO 2D</span></h1>
+          <div class="hero-eyebrow">CIRCUITO AURORA · TENIS ARCADE RETRO · RATÓN Y TÁCTIL</div>
+          <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO</span></h1>
           <p class="hero-subtitle">
-            Peloteo pesado estilo Tiebreak, saque con redondel, técnicas con Espíritu estilo Inazuma
-            y una historia por el último set del club de barrio.
+            Ritmo rápido, peloteo profundo y control total arrastrando el dedo o el ratón:
+            tira hacia atrás para cargar, apunta y toca la bola para elegir efecto.
           </p>
           <div class="hero-actions">
-            <button type="button" class="btn btn-primary btn-lg" data-nav="rapido">Jugar rápido</button>
-            <button type="button" class="btn btn-gold btn-lg" data-nav="historia">Modo Historia · El Último Set</button>
-            <button type="button" class="btn btn-lg" data-nav="casa">Mi casa · Carrera inmersiva</button>
-            <button type="button" class="btn btn-cyan" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
-              ${hasCareer ? `Carrera · #${p?.rank ?? 250}` : 'Crear carrera'}
-            </button>
-            <button type="button" class="btn btn-cyan" data-action="abrirOnline">Multijugador Online · Circuito mundial</button>
-            <button type="button" class="btn" data-nav="multijugador">Multijugador P2P (sin servidor)</button>
-            <button type="button" class="btn" data-nav="como_jugar">Controles y tutorial</button>
+            <button type="button" class="btn btn-primary btn-lg" data-nav="rapido">▶ Jugar rápido</button>
+            <button type="button" class="btn btn-gold btn-lg" data-action="abrirCarreraRetro">🏆 Carrera · Camino al Nº1</button>
+            <button type="button" class="btn btn-cyan btn-lg" data-nav="multijugador">🌐 Multijugador · Online y P2P</button>
+            <button type="button" class="btn btn-lg" data-nav="entrenar">🎯 Entrenamiento</button>
+            <button type="button" class="btn btn-lg" data-nav="ajustes">⚙ Ajustes</button>
           </div>
           <div class="hero-footer-links">
-            <button type="button" class="btn btn-sm" data-nav="ajustes">Ajustes</button>
-            <button type="button" class="btn btn-sm" data-nav="entrenar">Minijuegos</button>
-            <button type="button" class="btn btn-sm" data-nav="ranked">Ranked</button>
+            <button type="button" class="btn btn-sm" data-nav="historia">Modo Historia · El Último Set</button>
+            <button type="button" class="btn btn-sm" data-nav="ranked">Ranked local</button>
             <button type="button" class="btn btn-sm" data-nav="logros">Logros y reto diario</button>
             <button type="button" class="btn btn-sm" data-nav="album">Álbum de rivales</button>
+            <button type="button" class="btn btn-sm" data-nav="como_jugar">Controles y tutorial</button>
+            <button type="button" class="btn btn-sm" data-nav="casa">Casa · Carrera clásica</button>
+            <button type="button" class="btn btn-sm" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
+              ${hasCareer ? `Carrera clásica · #${p?.rank ?? 250}` : 'Crear carrera clásica'}
+            </button>
             ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="ranking">Ranking ATP</button>` : ''}
-            ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="crear_jugador">Nuevo jugador</button>` : ''}
           </div>
         </div>
       </div>
     `;
     this.bindNav(actions);
     this.root.querySelector('[data-action="abrirOnline"]')?.addEventListener('click', actions.abrirOnline);
+    this.root.querySelector('[data-action="abrirCarreraRetro"]')?.addEventListener('click', actions.abrirCarreraRetro);
   }
 
   private renderRapido(state: UIState, actions: ScreenActions): void {
@@ -1450,18 +1452,32 @@ export class ScreenManager {
                 </div>
               </div>
               <div class="field">
+                <label>Juego Retro Slam: ritmo y dificultad</label>
+                <div class="segmented" style="flex-wrap:wrap;">
+                  <button type="button" class="seg-btn ${ex.partidosCortos ? 'active' : ''}" data-extra="partidosCortos">Partidos cortos / menos sets: ${ex.partidosCortos ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.modoDificil ? 'active' : ''}" data-extra="modoDificil">Modo difícil: ${ex.modoDificil ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.repeticiones ? 'active' : ''}" data-extra="repeticiones">Repeticiones del mejor punto: ${ex.repeticiones ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.ayudas ? 'active' : ''}" data-extra="ayudas">Marcador de bote: ${ex.ayudas ? 'Sí' : 'No'}</button>
+                </div>
+                <div class="inline-note">Los partidos cortos convierten formatos largos en Rápido (3 juegos). El modo difícil sube un nivel a la IA. La Carrera Retro usa estos ajustes en sus torneos.</div>
+              </div>
+              <div class="field">
+                <label>Color de la interfaz</label>
+                <div class="swatch-row">
+                  ${COLORES_INTERFAZ.map((c) => `<button type="button" class="swatch-btn ${ex.colorInterfaz === c.hex ? 'active' : ''}" style="background:${c.hex}" title="${c.nombre}" data-colorui="${c.hex}"></button>`).join('')}
+                </div>
+                <div class="card-sub">Acento de menús, botones, HUD y paneles de carrera. Se aplica al instante y se guarda.</div>
+              </div>
+              <div class="field">
                 <label>Accesibilidad y ayudas</label>
                 <div class="segmented" style="flex-wrap:wrap;">
-                  <button type="button" class="seg-btn ${ex.crt ? 'active' : ''}" data-extra="crt">Filtro CRT: ${ex.crt ? 'S?' : 'No'}</button>
-                  <button type="button" class="seg-btn ${ex.textoGrande ? 'active' : ''}" data-extra="textoGrande">Textos grandes: ${ex.textoGrande ? 'S?' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.crt ? 'active' : ''}" data-extra="crt">Filtro CRT: ${ex.crt ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.textoGrande ? 'active' : ''}" data-extra="textoGrande">Textos grandes: ${ex.textoGrande ? 'Sí' : 'No'}</button>
                   <button type="button" class="seg-btn ${ex.daltonico ? 'active' : ''}" data-extra="daltonico">Modo daltónico: ${ex.daltonico ? 'Sí' : 'No'}</button>
-                  <button type="button" class="seg-btn ${ex.sinTemblor ? 'active' : ''}" data-extra="sinTemblor">Quitar temblor: ${ex.sinTemblor ? 'S?' : 'No'}</button>
-                  <button type="button" class="seg-btn ${ex.sinDestellos ? 'active' : ''}" data-extra="sinDestellos">Quitar destellos: ${ex.sinDestellos ? 'S?' : 'No'}</button>
-                  <button type="button" class="seg-btn ${ex.ayudas ? 'active' : ''}" data-extra="ayudas">Marcador de bote: ${ex.ayudas ? 'S?' : 'No'}</button>
-                  <button type="button" class="seg-btn ${ex.tactil ? 'active' : ''}" data-extra="tactil">Controles táctiles: ${ex.tactil ? 'Sí' : 'No'}</button>
-                  <button type="button" class="seg-btn ${st.gamepadEnabled ? 'active' : ''}" data-toggle="gamepad">Mando: ${st.gamepadEnabled ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.sinTemblor ? 'active' : ''}" data-extra="sinTemblor">Quitar temblor: ${ex.sinTemblor ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.sinDestellos ? 'active' : ''}" data-extra="sinDestellos">Quitar destellos: ${ex.sinDestellos ? 'Sí' : 'No'}</button>
                 </div>
-                <div class="inline-note">${state.gamepadName ? `Mando conectado: ${state.gamepadName}` : 'Sin mando detectado. Pulsa un botón del mando para activarlo.'}</div>
+                <div class="inline-note">Controles: ratón y táctil con Pointer Events. El soporte de mando/Gamepad está desactivado en esta versión.</div>
               </div>
               <div class="field">
                 <label>Cosméticos de raqueta y cinta (desbloqueados con logros: ${completados}/${LOGROS.length})</label>
@@ -1518,12 +1534,23 @@ export class ScreenManager {
     });
     this.root.querySelectorAll('[data-extra]').forEach((el) => {
       el.addEventListener('click', () => {
-        const key = (el as HTMLElement).dataset.extra as 'crt' | 'textoGrande' | 'daltonico' | 'sinTemblor' | 'sinDestellos' | 'ayudas' | 'tactil';
+        const key = (el as HTMLElement).dataset.extra as
+          | 'crt'
+          | 'textoGrande'
+          | 'daltonico'
+          | 'sinTemblor'
+          | 'sinDestellos'
+          | 'ayudas'
+          | 'partidosCortos'
+          | 'modoDificil'
+          | 'repeticiones';
         actions.updateExtras({ [key]: !ex[key] });
       });
     });
-    this.root.querySelector('[data-toggle="gamepad"]')?.addEventListener('click', () => {
-      actions.updateSettings({ gamepadEnabled: !state.settings.gamepadEnabled });
+    this.root.querySelectorAll('[data-colorui]').forEach((el) => {
+      el.addEventListener('click', () => {
+        actions.updateExtras({ colorInterfaz: (el as HTMLElement).dataset.colorui ?? '#22d3ee' });
+      });
     });
     this.root.querySelectorAll('[data-cosmetico]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -1584,37 +1611,31 @@ export class ScreenManager {
             <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
           </div>
           <div class="screen-body">
+            <div class="inline-note">
+              <strong>Controles unificados de ratón y táctil (Pointer Events). Sin mando/Gamepad.</strong>
+              El tenista corre automáticamente hacia la bola según su atributo Velocidad.
+            </div>
             <div class="data-table-wrap">
               <table class="data-table">
-                <thead><tr><th>Acción</th><th>Teclado / Ratón</th><th>Gamepad</th></tr></thead>
+                <thead><tr><th>Acción</th><th>Ratón / Táctil</th></tr></thead>
                 <tbody>
-                  <tr><td>Moverse / Apuntar saque</td><td>WASD / Flechas</td><td>Stick izq / D-Pad</td></tr>
-                  <tr><td>Sprint</td><td>SHIFT</td><td>LT / RT</td></tr>
-                  <tr><td>Plano / Smash (mantén y suelta en verde)</td><td>J</td><td>A</td></tr>
-                  <tr><td>Liftado (Topspin)</td><td>K</td><td>B</td></tr>
-                  <tr><td>Cortado (Slice)</td><td>S/↓ + K</td><td>Abajo + B</td></tr>
-                  <tr><td>Globo (Lob)</td><td>L</td><td>Y</td></tr>
-                  <tr><td>Dejada (Drop Shot)</td><td>S/↓ + L</td><td>Abajo + Y</td></tr>
-                  <tr><td>Passing (contra rival en la red)</td><td>I</td><td>—</td></tr>
-                  <tr><td>Golpe con ratón + puntería</td><td>Click Izq (apunta con el cursor)</td><td>—</td></tr>
-                  <tr><td>Liftado con ratón</td><td>Click Der</td><td>—</td></tr>
-                  <tr><td>Elegir golpe del clic izquierdo</td><td>Rueda del ratón (cicla Plano, Topspin, Slice, Passing, Globo, Dejada)</td><td>—</td></tr>
-                  <tr><td>Estirada acrobática</td><td>E</td><td>RB</td></tr>
-                  <tr><td>Elegir técnica arcade (ranuras 1-3)</td><td>1 / 2 / 3</td><td>—</td></tr>
-                  <tr><td>Ciclar técnica equipada en individuales</td><td>Q</td><td>Back / Select</td></tr>
-                  <tr><td>Lanzar técnica / cargar técnica de saque</td><td>ESPACIO</td><td>LB</td></tr>
-                  <tr><td>Orden dobles / Saque y volea</td><td>Q (dobles o saque)</td><td>Back / Select</td></tr>
-                  <tr><td>Cambiar cámara (Pro / Broadcast / Baja)</td><td>V</td><td>L3</td></tr>
-                  <tr><td>Ojo de Halcón</td><td>C</td><td>R3</td></tr>
-                  <tr><td>Silenciar / Pausa</td><td>M / ESC</td><td>— / Start</td></tr>
+                  <tr><td>Moverse hacia la bola</td><td>Automático (Velocidad + Físico + energía). El swipe arriba rápido fuera de la bola sube a la red para volear.</td></tr>
+                  <tr><td>Cargar potencia (pull-back)</td><td>Mantén pulsado y arrastra hacia abajo/atrás. La barra muestra la potencia; la zona verde/amarilla es el punto óptimo.</td></tr>
+                  <tr><td>Apuntar dirección</td><td>Mueve el puntero o el dedo a izquierda/derecha mientras arrastras. La mirilla muestra el punto de destino en la pista rival.</td></tr>
+                  <tr><td>Topspin</td><td>Toca la parte SUPERIOR de la bola (zona dorada de la corona de contacto).</td></tr>
+                  <tr><td>Slice / cortado</td><td>Toca el LATERAL izquierdo o derecho de la bola (zonas azules).</td></tr>
+                  <tr><td>Dejada / backspin</td><td>Toca la parte INFERIOR de la bola (zona rosa).</td></tr>
+                  <tr><td>Globo (lob)</td><td>Desliza hacia arriba sobre la bola (o toca arriba y desliza arriba).</td></tr>
+                  <tr><td>Golpe plano</td><td>Toca el CENTRO de la bola.</td></tr>
+                  <tr><td>Saque</td><td>Mantén pulsado para lanzar y suelta cuando el redondel/aguja esté en verde. Arrastra en horizontal para apuntar; la zona tocada elige plano, liftado o cortado.</td></tr>
+                  <tr><td>Subir a la red</td><td>Swipe rápido hacia arriba fuera de la bola: el jugador avanza hacia la red durante ~1 s.</td></tr>
+                  <tr><td>Teclado (alternativa)</td><td>WASD/flechas mover, J/K/U/L plano/liftado/cortado/globo, I passing, Shift esprintar, Espacio técnica, E estirada, V cámara, C Ojo de Halcón, ESC pausa.</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="inline-note">
-              <strong>Peloteo:</strong> mantén pulsado el golpe y suelta cuando la aguja cruce el verde del medidor estirado (solo visible en el peloteo).
-              <strong>Contras:</strong> Passing y globo castigan al rival que sube a la red; el cortado frena al cañonero; el liftado castiga el cortado. Cambiar de dirección a toda velocidad hace resbalar (contrapié).
-              <strong>Saque Tiebreak:</strong> durante el saque solo verás un redondel cerrándose sobre la bola; mantén pulsado y suelta cuando el aro toque el verde. Si el aro se cierra del todo, el saque sale tarde y penalizado.
-              <strong>Técnicas:</strong> la barra de Espíritu se llena peloteando, con golpes perfectos y remontadas. Triángulo elemental: Fuego &gt; Bosque &gt; Viento &gt; Fuego. Si ambos lanzan técnica a la vez salta un choque de pulsaciones. Desactivadas en P2P competitivo; opcionales en partido rápido y carrera.
+              <strong>Lectura de la pista:</strong> la corona alrededor de la bola muestra las cuatro zonas de efecto; la línea de arrastre, la barra de potencia y la mirilla aparecen mientras cargas. La sombra de la bola indica su altura real y el destello marca el bote exacto.
+              <strong>Energía:</strong> con stamina amarilla (&lt;55) rindes al 75% y con roja (&lt;25) al 50% en potencia, velocidad y efecto. <strong>Clutch:</strong> en bola de partido, break point o tie-break la bola llega más rápida y pequeña; la Concentración lo mitiga.
             </div>
           </div>
         </div>
@@ -1714,34 +1735,34 @@ export class ScreenManager {
         <div class="screen-panel medium">
           <div class="screen-header">
             <div class="screen-title-group">
-              <div class="screen-eyebrow">WebRTC nativo · sin backend</div>
-              <h2 class="screen-title">Multijugador P2P</h2>
+              <div class="screen-eyebrow">Circuito mundial · Online autoritativo + P2P WebRTC</div>
+              <h2 class="screen-title">Multijugador</h2>
             </div>
             <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
           </div>
           <div class="screen-body">
+            <div class="card">
+              <div class="card-title"><span>🌐 Multijugador Online · Emparejamiento mundial</span><span class="chip cyan">ONLINE</span></div>
+              <div class="card-sub">Servidor autoritativo en Cloudflare Workers: partida rápida por región y nivel, ranked global con ELO, salas privadas por código, reconexión y bot claramente avisado si no hay rivales. Técnicas arcade desactivadas.</div>
+              <button type="button" class="btn btn-cyan btn-lg" data-action="mpOnline">Abrir Multijugador Online</button>
+            </div>
             <div class="inline-note">
-              <strong>Conexión directa entre navegadores (P2P):</strong> un jugador crea la sala como <strong>Host</strong> y comparte un código de invitación; el otro se une como <strong>Invitado</strong> pegando ese código y devolviendo su código de respuesta. El Host ejecuta el partido de forma autoritativa y sincroniza el estado a 25 Hz.
+              <strong>P2P directo entre navegadores (WebRTC):</strong> sin servidor intermedio. Un jugador crea la sala como <strong>Host</strong> y comparte un código de invitación; el otro se une como <strong>Invitado</strong> pegando ese código y devolviendo su respuesta. La lógica de conexión, códigos, sincronización y protocolo se mantiene intacta.
             </div>
             <div class="grid-2">
               <div class="card">
-                <div class="card-title"><span>Crear sala</span><span class="chip lime">HOST</span></div>
+                <div class="card-title"><span>Crear sala P2P</span><span class="chip lime">HOST</span></div>
                 <div class="card-sub">Elige superficie y formato. Genera el código de invitación y espera la respuesta del rival.</div>
                 <button type="button" class="btn btn-primary" data-action="mpHost">Crear sala (Host)</button>
               </div>
               <div class="card">
-                <div class="card-title"><span>Unirse a sala</span><span class="chip cyan">INVITADO</span></div>
+                <div class="card-title"><span>Unirse a sala P2P</span><span class="chip cyan">INVITADO</span></div>
                 <div class="card-sub">Pega el código de invitación del Host, genera tu respuesta y envíasela.</div>
                 <button type="button" class="btn btn-cyan" data-action="mpGuest">Unirse (Invitado)</button>
               </div>
             </div>
             <div class="inline-note">
-              La conexión usa <strong>STUN público</strong> para descubrir rutas directas. No requiere backend ni claves API y funciona en GitHub Pages. Algunas redes corporativas o NAT simétricos muy restrictivos pueden bloquear la conexión directa (haría falta un servidor TURN).
-            </div>
-            <div class="card">
-              <div class="card-title"><span>¿Quieres emparejamiento mundial, ranked global y salas por código sin copiar códigos?</span><span class="chip cyan">ONLINE</span></div>
-              <div class="card-sub">Usa el servidor autoritativo en Cloudflare Workers con Durable Objects: partida rápida por región y nivel, ranked con ELO en servidor, reconexión y oferta de bot si no hay rivales.</div>
-              <button type="button" class="btn btn-cyan" data-action="mpOnline">Abrir Multijugador Online</button>
+              La conexión P2P usa <strong>STUN público</strong> para descubrir rutas directas. Algunas redes corporativas o NAT simétricos muy restrictivos pueden bloquearla (haría falta TURN).
             </div>
           </div>
         </div>

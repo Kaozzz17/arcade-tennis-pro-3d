@@ -9,6 +9,7 @@ import './styles/style.css';
 import './styles/menus.css';
 import './styles/inmersion.css';
 import './styles/pixel.css';
+import './styles/retro.css';
 
 import {
   applyTournamentMatchResult,
@@ -42,6 +43,7 @@ import { defaultSettings, GameSettingsSchema } from './career/schemas';
 import { ProceduralAudioEngine } from './core/audio';
 import {
   AI_STYLE_LABELS,
+  DIFICULTADES,
   HAIR_PALETTE,
   QUICK_MATCH_PRESETS,
   SETTINGS_KEY,
@@ -132,6 +134,16 @@ import { ControladorHistoria } from './ui/historiaUi';
 import { MatchHUD } from './ui/hud';
 import { PanelPostPartido, SecuenciaPrePartido } from './ui/inmersionUi';
 import { OnlineUI } from './ui/onlineUi';
+import { CarreraRetroUI } from './ui/carreraRetroUi';
+import {
+  dificultadTorneo,
+  felicidadInicialPartido,
+  formatoTorneo,
+  statsEfectivos,
+  textoRonda,
+  type EstadoCarreraRetro,
+  type TorneoActivo,
+} from './career/retro';
 import type {
   ClienteOnline,
   DatosPartidaOnline,
@@ -247,6 +259,7 @@ interface ExtraPartido {
   rng?: () => number;
   confianzaInicial?: number;
   fatigaInicial?: number;
+  staminaInicial?: number;
   esCarreraInmersion?: boolean;
 }
 
@@ -255,6 +268,7 @@ class ArcadeTennisApp {
   private readonly hudRoot = document.getElementById('hud-root')!;
   private readonly uiRoot = document.getElementById('ui-root')!;
   private readonly onlineRoot = document.getElementById('online-root')!;
+  private readonly retroRoot = document.getElementById('retro-root')!;
   private readonly historiaRoot = document.getElementById('historia-root')!;
   private readonly inmersionRoot = document.getElementById('inmersion-root')!;
   private readonly toastRoot = document.getElementById('toast-root')!;
@@ -293,6 +307,8 @@ class ArcadeTennisApp {
   private readonly prePartido: SecuenciaPrePartido;
   private readonly postPartido: PanelPostPartido;
   private readonly onlineUi: OnlineUI;
+  private readonly retroUi: CarreraRetroUI;
+  private retroPartidoPendiente: { estado: EstadoCarreraRetro; activo: TorneoActivo } | null = null;
 
   // Partida online autoritativa (Cloudflare Workers + Durable Objects).
   private online: {
@@ -349,8 +365,6 @@ class ArcadeTennisApp {
   private mpFinalizarInvitadoPendiente = false;
   private mpLimpiandoRed = false;
   private mpSolicitudChallengeInvitado = false;
-  private menuPadX = 0;
-  private menuPadY = 0;
   private menuPadConfirm = false;
   private ultimoHoverUi = 0;
 
@@ -359,7 +373,6 @@ class ArcadeTennisApp {
     this.renderer.setQuality(this.settings.quality);
     this.renderer.setCameraMode(this.settings.camera);
     this.aplicarExtrasAlEntorno();
-    this.montarControlesTactiles();
     this.audio.startMusic('menu');
     this.audio.setVolumes(
       this.settings.masterVol,
@@ -444,6 +457,26 @@ class ArcadeTennisApp {
       },
       onSonido: (tipo) => this.sonidoUi(tipo),
       getNombrePorDefecto: () => this.career?.playerName ?? this.inmersion.nombre ?? 'JUGADOR',
+    });
+
+    this.retroUi = new CarreraRetroUI(this.retroRoot, {
+      onIniciarPartido: (estado, activo, rival) => this.iniciarPartidoRetro(estado, activo, rival),
+      onCerrar: () => this.navigate('principal'),
+      onSonido: (tipo) => this.sonidoUi(tipo),
+      getNombrePorDefecto: () => this.career?.playerName ?? this.inmersion.nombre ?? 'ALEX VEGA',
+      getPrefill: () =>
+        this.career
+          ? {
+              nombre: this.career.playerName,
+              pais: this.career.country,
+              estilo: this.career.style,
+              superficieFav: this.career.favSurface,
+              shirt: this.career.shirt,
+              shorts: this.career.shorts,
+              pelo: this.career.pelo,
+              piel: this.career.piel,
+            }
+          : null,
     });
 
     this.drillRunner = new DrillRunner(
@@ -546,6 +579,7 @@ class ArcadeTennisApp {
     this.actions = {
       navigate: (screen) => this.navigate(screen),
       abrirOnline: () => this.abrirOnline(),
+      abrirCarreraRetro: () => this.abrirCarreraRetro(),
       startQuickMatch: () => this.startQuickMatch(),
       updateQuickDraft: (patch) => {
         this.uiState.quickDraft = { ...this.uiState.quickDraft, ...patch };
@@ -756,8 +790,13 @@ class ArcadeTennisApp {
       },
       quitMatchToMenu: () => {
         const eraOnline = Boolean(this.online);
+        const eraRetro = Boolean(this.retroPartidoPendiente);
         const eraMultijugador = this.activeMatchConfig?.context === 'multijugador' && !eraOnline;
         const eraCarreraInmersion = this.opcionesPartidoActual.esCarreraInmersion;
+        if (eraRetro) {
+          this.retroPartidoPendiente = null;
+          this.activeMatchConfig = null;
+        }
         if (eraOnline) {
           this.cerrarSesionOnline();
           this.activeMatchConfig = null;
@@ -774,6 +813,11 @@ class ArcadeTennisApp {
         configurarMutadoresFisica(undefined);
         this.hud.hide();
         this.input.setMatchControlsEnabled(false);
+        if (eraRetro) {
+          this.navigate('principal');
+          this.abrirCarreraRetro();
+          return;
+        }
         if (eraCarreraInmersion) {
           this.opcionesPartidoActual.esCarreraInmersion = false;
           this.navigate('casa');
@@ -1022,46 +1066,6 @@ class ArcadeTennisApp {
     });
   }
 
-  private montarControlesTactiles(): void {
-    if (!this.tactilRoot) return;
-    this.tactilRoot.innerHTML = `
-      <div class="tactil-pad" aria-label="Cruceta táctil">
-        <span></span><button type="button" class="tactil-btn" data-touch="arriba">▲</button><span></span>
-        <button type="button" class="tactil-btn" data-touch="izquierda">◀</button><span></span><button type="button" class="tactil-btn" data-touch="derecha">▶</button>
-        <span></span><button type="button" class="tactil-btn" data-touch="abajo">▼</button><span></span>
-      </div>
-      <div class="tactil-acciones" aria-label="Acciones táctiles">
-        <button type="button" class="tactil-btn" data-touch="cortado">CORTE</button>
-        <button type="button" class="tactil-btn" data-touch="globo">GLOBO</button>
-        <button type="button" class="tactil-btn" data-touch="passing">PASSING</button>
-        <button type="button" class="tactil-btn" data-touch="estirada">ESTIRA</button>
-        <button type="button" class="tactil-btn grande" data-touch="plano">PLANO / SAQUE</button>
-        <button type="button" class="tactil-btn" data-touch="especial">TÉCNICA</button>
-        <button type="button" class="tactil-btn" data-touch="liftado">LIFTADO</button>
-        <button type="button" class="tactil-btn" data-touch="sprint">SPRINT</button>
-        <button type="button" class="tactil-btn" data-touch="orden">ORDEN</button>
-      </div>
-    `;
-    this.tactilRoot.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
-      const accion = btn.dataset.touch as AccionTeclado;
-      const abajo = (e: PointerEvent): void => {
-        e.preventDefault();
-        this.input.setVirtual(accion, true);
-        btn.classList.add('pulsado');
-        btn.setPointerCapture?.(e.pointerId);
-      };
-      const arriba = (e: PointerEvent): void => {
-        e.preventDefault();
-        this.input.setVirtual(accion, false);
-        btn.classList.remove('pulsado');
-      };
-      btn.addEventListener('pointerdown', abajo);
-      btn.addEventListener('pointerup', arriba);
-      btn.addEventListener('pointercancel', arriba);
-      btn.addEventListener('lostpointercapture', arriba);
-    });
-  }
-
   private registrarMinijuegoEnCarrera(res: ActiveDrillResult): number {
     if (!this.career) return 0;
     const meta = DRILL_CATALOG.find((d) => d.id === res.drillId);
@@ -1117,6 +1121,7 @@ class ArcadeTennisApp {
   private navigate(screen: ScreenId): void {
     this.drillRunner.stop();
     if (this.onlineUi.estaActivo) this.onlineUi.ocultar();
+    if (this.retroUi.estaActivo) this.retroUi.ocultar();
     this.audio.playUiClick('click');
     if (!this.activeMatch) {
       this.audio.startMusic(screen === 'historia' ? 'historia' : 'menu');
@@ -1218,37 +1223,9 @@ class ArcadeTennisApp {
     return true;
   }
 
-  private navegarMenuConMando(padInput: GameInputState): void {
-    if (!padInput.gamepadConnected || this.activeMatch) return;
-    const objetivo = document.activeElement;
-    if (
-      objetivo instanceof HTMLInputElement ||
-      objetivo instanceof HTMLSelectElement ||
-      objetivo instanceof HTMLTextAreaElement
-    ) {
-      return;
-    }
-    const axisY = Math.abs(padInput.moveY) > 0.55 ? Math.sign(padInput.moveY) : 0;
-    const axisX = Math.abs(padInput.moveX) > 0.55 ? Math.sign(padInput.moveX) : 0;
-    if (axisY !== this.menuPadY) {
-      if (axisY !== 0) this.moverFocoMenu(axisY);
-      this.menuPadY = axisY;
-    }
-    if (axisX !== this.menuPadX) {
-      if (axisX !== 0) this.moverFocoMenu(axisX);
-      this.menuPadX = axisX;
-    }
-    const confirmar = Boolean(padInput.anyConfirmPressed);
-    if (confirmar && !this.menuPadConfirm) {
-      const els = this.elementosMenu();
-      const activo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (activo && els.includes(activo)) {
-        activo.click();
-      } else if (els[0]) {
-        els[0].focus({ preventScroll: true });
-      }
-    }
-    this.menuPadConfirm = confirmar;
+  /** Navegación de menús solo con ratón, táctil y teclado: sin Gamepad. */
+  private navegarMenuConMando(_padInput: GameInputState): void {
+    // Intencionalmente vacío: el mando está desactivado en esta versión.
   }
 
   /* ==================== PARTIDOS ==================== */
@@ -1311,12 +1288,21 @@ class ArcadeTennisApp {
 
   private startQuickMatch(): void {
     const d = this.uiState.quickDraft;
+    // Ajustes Retro Slam: menos sets / partidos cortos y modo difícil.
+    const formatosLargos = new Set(['set', 'partido', 'cinco_sets', 'pro']);
+    const formatoEfectivo =
+      this.extras.partidosCortos && formatosLargos.has(d.formatId) ? 'rapido' : d.formatId;
+    let dificultadEfectiva = d.difficulty;
+    if (this.extras.modoDificil) {
+      const idx = DIFICULTADES.indexOf(d.difficulty);
+      dificultadEfectiva = DIFICULTADES[Math.min(DIFICULTADES.length - 1, idx + 1)] ?? d.difficulty;
+    }
     const cfg = getQuickMatchConfig({
       career: this.career,
       opponentPresetId: d.opponentPresetId,
       surface: d.surface,
-      difficulty: d.difficulty,
-      formatId: d.formatId,
+      difficulty: dificultadEfectiva,
+      formatId: formatoEfectivo,
       mode: d.mode,
       escenario: d.escenario,
       clima: d.clima,
@@ -1417,6 +1403,11 @@ class ArcadeTennisApp {
       // La fatiga acumulada en la gira se nota desde el primer punto.
       const humano = this.activeMatch.getHumanActor();
       if (humano) humano.stamina = limitar(100 - extra.fatigaInicial * 0.28, 55, 100);
+    }
+    if (extra?.staminaInicial !== undefined) {
+      // Energía real de la Carrera Retro: amarilla (<55) o roja (<25) desde el saque.
+      const humano = this.activeMatch.getHumanActor();
+      if (humano) humano.stamina = limitar(extra.staminaInicial, 10, 100);
     }
     this.opcionesPartidoActual = {
       esCarreraInmersion: extra?.esCarreraInmersion ?? false,
@@ -1652,23 +1643,31 @@ class ArcadeTennisApp {
         if (!silentAudio && ev.shot && ev.quality) {
           this.audio.playHit(ev.shot, ev.quality, ev.power ?? 1);
         }
-        const colorImpacto =
-          calidad === 'perfecto'
-            ? '#4ade80'
-            : calidad === 'temprano' || calidad === 'tarde'
-              ? '#facc15'
-              : '#ff4d4d';
-        if (calidad === 'perfecto' && !silentAudio) {
-          this.input.vibrar(38, 0.35);
-        }
         const esMalo = calidad === 'muy_temprano' || calidad === 'muy_tarde';
+        const colorPorGolpe: Record<string, string> = {
+          flat: '#f8fafc',
+          topspin: '#facc15',
+          slice: '#38bdf8',
+          lob: '#86efac',
+          drop: '#f472b6',
+          passing: '#e879f9',
+          volley: '#fbbf24',
+          smash: '#fb923c',
+          special: '#fde047',
+        };
+        const colorImpacto = esMalo
+          ? '#ff4d4d'
+          : (colorPorGolpe[ev.shot ?? 'flat'] ?? '#4ade80');
+        const esPuntoDecisivo = esMalo
+          ? false
+          : (this.activeMatch?.esMomentoClutch() ?? false);
         this.renderer.spawnImpactBurst(
           ev.x ?? 0,
           ev.y ?? 0,
           ev.z ?? 1,
-          colorImpacto,
-          ev.shot === 'special' ? 24 : calidad === 'perfecto' ? 16 : esMalo ? 6 : 10,
-          ev.shot === 'special' ? 5.2 : calidad === 'perfecto' ? 4.2 : esMalo ? 2.2 : 3.0,
+          esPuntoDecisivo && calidad === 'perfecto' ? '#ffffff' : colorImpacto,
+          ev.shot === 'special' ? 24 : esPuntoDecisivo ? 22 : calidad === 'perfecto' ? 16 : esMalo ? 6 : 10,
+          ev.shot === 'special' ? 5.2 : esPuntoDecisivo ? 4.8 : calidad === 'perfecto' ? 4.2 : esMalo ? 2.2 : 3.0,
         );
       } else if (ev.type === 'bounce') {
         if (!silentAudio) this.audio.playBounce(superficie, ev.speed ?? 12);
@@ -1827,6 +1826,84 @@ class ArcadeTennisApp {
       }
     }
     if (m.phase === 'serving' || m.phase === 'match_over') this.grabacion = [];
+  }
+
+  /* ==================== CARRERA RETRO SLAM ==================== */
+
+  private abrirCarreraRetro(): void {
+    this.audio.playUiClick('click');
+    this.drillRunner.stop();
+    if (!this.activeMatch) {
+      this.audio.startMusic('menu');
+      this.tactilRoot?.classList.remove('visible');
+    }
+    this.casa.ocultar();
+    if (this.historia.estaAbierto) this.historia.cerrar();
+    this.screens.hide();
+    if (this.onlineUi.estaActivo) this.onlineUi.ocultar();
+    this.retroUi.mostrar();
+  }
+
+  private iniciarPartidoRetro(
+    estado: EstadoCarreraRetro,
+    activo: TorneoActivo,
+    rival: { nombre: string; pais: string; presetId: string },
+  ): void {
+    const cortos = this.extras.partidosCortos;
+    const formatoId = formatoTorneo(activo.categoria, cortos);
+    let dificultad = dificultadTorneo(estado, activo.categoria);
+    if (this.extras.modoDificil) {
+      const idx = DIFICULTADES.indexOf(dificultad);
+      dificultad = DIFICULTADES[Math.min(DIFICULTADES.length - 1, idx + 1)] ?? dificultad;
+    }
+    const cfg = getQuickMatchConfig({
+      career: null,
+      opponentPresetId: rival.presetId,
+      surface: activo.superficie,
+      difficulty: dificultad,
+      formatId: formatoId,
+      mode: 'singles',
+      escenario: activo.superficie,
+      clima: 'despejado',
+    });
+    const humano = cfg.actors.find((a) => a.team === 0);
+    if (humano) {
+      humano.id = 'retro_human';
+      humano.name = estado.nombre;
+      humano.country = estado.pais;
+      humano.style = estado.estilo;
+      humano.favSurface = estado.superficieFav;
+      humano.shirt = estado.aspecto.shirt;
+      humano.shorts = estado.aspecto.shorts;
+      humano.pelo = estado.aspecto.pelo;
+      humano.piel = estado.aspecto.piel;
+      humano.stats = statsEfectivos(estado);
+      // El jugador humano usa todo su atributo Velocidad sin penalización artificial de dificultad.
+      humano.difficulty = 'leyenda';
+    }
+    const rivalActor = cfg.actors.find((a) => a.team === 1);
+    if (rivalActor) {
+      rivalActor.name = rival.nombre;
+      rivalActor.country = rival.pais;
+      rivalActor.difficulty = dificultad;
+    }
+    cfg.context = 'career';
+    cfg.tecnicasPermitidas = false;
+    cfg.tournamentName = `${activo.nombre} · ${textoRonda(activo)}`;
+    cfg.roundName = textoRonda(activo);
+    this.retroPartidoPendiente = { estado: structuredClone(estado), activo: structuredClone(activo) };
+    this.retroUi.ocultar();
+    this.audio.playCall('whistle');
+    this.startMatch(cfg, {
+      confianzaInicial: felicidadInicialPartido(estado),
+      staminaInicial: Math.max(10, estado.energia),
+    });
+    this.hud.showCallout(
+      activo.nombre.toUpperCase(),
+      `${textoRonda(activo)} · vs ${rival.nombre} · ${this.extras.partidosCortos ? 'partido corto' : 'formato completo'}`,
+      activo.categoria === 'Grand Slam' ? 'gold' : 'lime',
+      1.8,
+    );
   }
 
   /* ==================== MULTIJUGADOR ONLINE (SERVIDOR AUTORITATIVO) ==================== */
@@ -2685,6 +2762,39 @@ class ArcadeTennisApp {
 
   private finalizarPartidoLocal(match: TennisMatch): void {
     const summary = match.buildSummary();
+    const retroPendiente = this.retroPartidoPendiente;
+    this.retroPartidoPendiente = null;
+    if (retroPendiente) {
+      // Carrera Retro Slam: el partido alimenta el torneo, misiones de entrenadora,
+      // desgaste de equipo y la rueda de prensa (no pasa por la pantalla de resultado clásica).
+      this.meta = registrarEventoMeta('partido');
+      if (summary.won) this.meta = registrarEventoMeta('victoria');
+      if (summary.stats.aces > 0) this.meta = registrarEventoMeta('ace', summary.stats.aces);
+      if (summary.stats.perfectHits > 0) {
+        this.meta = registrarEventoMeta('golpePerfecto', summary.stats.perfectHits);
+      }
+      this.uiState.meta = this.meta;
+      this.uiState.lastSummary = summary;
+      configurarMutadoresFisica(undefined);
+      this.hud.hide();
+      this.tactilRoot?.classList.remove('visible');
+      this.audio.startMusic('menu');
+      this.input.setMatchControlsEnabled(false);
+      this.uiState.inActiveMatch = false;
+      this.activeMatch = null;
+      this.activeArcade = null;
+      this.activeMatchConfig = null;
+      this.paused = false;
+      this.opcionesPartidoActual = { esCarreraInmersion: false, esHistoria: false };
+      this.retroUi.mostrarResultadoPartido({
+        gano: summary.won,
+        marcador: summary.scoreText,
+        topSpins: summary.stats.topspins ?? 0,
+        lobs: summary.stats.lobs ?? 0,
+        matchPointsSaved: summary.stats.matchPointsSaved ?? 0,
+      });
+      return;
+    }
     const eraOnline = Boolean(this.online);
     const asientoOnline = this.online?.asiento ?? 0;
     const rankedOnline = this.onlineRankedPendiente;
@@ -2829,7 +2939,7 @@ class ArcadeTennisApp {
         portada: post.portada,
         redes: post.redes,
         patrociniosCumplidos: post.patrociniosCumplidos,
-        fotogramas: this.mejorPunto,
+        fotogramas: this.extras.repeticiones ? this.mejorPunto : [],
         superficie: summary.config.surface,
       });
       return;
@@ -2844,8 +2954,19 @@ class ArcadeTennisApp {
     const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
 
+    // Contexto para la zona de contacto pointer: posición real de la bola en pantalla.
+    this.renderer.asegurarTamano();
+    if (this.activeMatch) {
+      this.input.setContextoCombate({
+        bola: this.renderer.obtenerBolaPantalla(this.activeMatch),
+        esSaque: this.activeMatch.phase === 'serving',
+      });
+    } else {
+      this.input.setContextoCombate({ bola: null, esSaque: false });
+    }
     const padInput = this.input.poll();
-    this.uiState.gamepadName = padInput.gamepadConnected ? padInput.gamepadName : '';
+    this.renderer.setIndicadorPointer(this.activeMatch ? this.input.getIndicadorPointer() : null);
+    this.uiState.gamepadName = '';
 
     if (padInput.mutePressed) this.toggleMute();
     if (padInput.cameraPressed) this.cycleCamera();
@@ -2942,8 +3063,8 @@ class ArcadeTennisApp {
         this.hud.update(partidoActual, dt, {
           muted: this.settings.muted,
           camera: this.settings.camera,
-          mandoConectado: padInput.gamepadConnected,
-          nombreMando: padInput.gamepadName,
+          mandoConectado: false,
+          nombreMando: '',
         });
       } else {
         this.demoArcade.step(dt, crearEntradaNeutral());

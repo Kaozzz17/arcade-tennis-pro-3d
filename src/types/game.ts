@@ -333,6 +333,10 @@ export interface MatchStats {
   longestRally: number;
   rivalAces: number;
   rivalWinners: number;
+  /** Contadores para misiones de entrenador del modo Carrera Retro. */
+  topspins?: number;
+  lobs?: number;
+  matchPointsSaved?: number;
 }
 
 export interface ScoreState {

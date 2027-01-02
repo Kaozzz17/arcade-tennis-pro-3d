@@ -5,7 +5,7 @@ import {
 } from './preferencias';
 import type { GameInputState, ShotType } from '../types/game';
 
-/** Orden de golpes que cicla la rueda del ratón para el clic izquierdo. */
+/** Orden de golpes que cicla la rueda del ratón (compatibilidad de escritorio). */
 export const GOLPES_RUEDA_RATON: readonly ShotType[] = [
   'flat',
   'topspin',
@@ -15,183 +15,126 @@ export const GOLPES_RUEDA_RATON: readonly ShotType[] = [
   'drop',
 ];
 
-interface EntradaMando {
-  moveX: number;
-  moveY: number;
-  sprint: boolean;
-  flatHeld: boolean;
-  topspinHeld: boolean;
-  sliceHeld: boolean;
-  lobHeld: boolean;
-  flatPressed: boolean;
-  topspinPressed: boolean;
-  slicePressed: boolean;
-  lobPressed: boolean;
-  specialPressed: boolean;
-  divePressed: boolean;
-  orderPressed: boolean;
-  cameraPressed: boolean;
-  challengePressed: boolean;
-  pausePressed: boolean;
-  flatReleased: boolean;
-  topspinReleased: boolean;
-  sliceReleased: boolean;
-  lobReleased: boolean;
-  anyConfirmPressed: boolean;
-  botones: boolean[];
+export type ZonaContacto = 'ninguna' | 'centro' | 'arriba' | 'abajo' | 'izquierda' | 'derecha';
+
+export interface BolaPantalla {
+  /** Coordenada normalizada 0..1 dentro del canvas lógico. */
+  x: number;
+  y: number;
+  /** Radio visual normalizado respecto al ancho del canvas. */
+  r: number;
 }
 
-const ZONA_MUERTA_MANDO = 0.18;
-
-function leerBoton(pad: Gamepad, indice: number): boolean {
-  const boton = pad.buttons[indice];
-  return Boolean(boton && (boton.pressed || boton.value > 0.5));
+export interface ContextoCombate {
+  bola: BolaPantalla | null;
+  esSaque: boolean;
 }
 
-/** Interpreta el mapeo estándar de Gamepad API y conserva los flancos entre sondeos. */
-export function mapearEntradaMando(
-  pad: Gamepad,
-  botonesAnteriores: readonly boolean[] = [],
-): EntradaMando {
-  const botones = pad.buttons.map((_, indice) => leerBoton(pad, indice));
-  const pulsado = (indice: number): boolean => Boolean(botones[indice]);
-  const acabaDePulsar = (indice: number): boolean =>
-    pulsado(indice) && !botonesAnteriores[indice];
-  const acabaDeSoltar = (indice: number): boolean =>
-    !pulsado(indice) && Boolean(botonesAnteriores[indice]);
-  const ejeX = Number.isFinite(pad.axes[0]) ? (pad.axes[0] ?? 0) : 0;
-  const ejeY = Number.isFinite(pad.axes[1]) ? (pad.axes[1] ?? 0) : 0;
-  const magnitud = Math.hypot(ejeX, ejeY);
-  const escala = magnitud <= ZONA_MUERTA_MANDO
-    ? 0
-    : Math.min(1, (magnitud - ZONA_MUERTA_MANDO) / (1 - ZONA_MUERTA_MANDO)) /
-      Math.max(magnitud, 0.0001);
-  let moveX = ejeX * escala;
-  let moveY = ejeY * escala;
+export interface IndicadorPointer {
+  active: boolean;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  charging: boolean;
+  zone: ZonaContacto;
+  shot: ShotType;
+  aimX: number;
+  aimY: number;
+  onBall: boolean;
+  swipeUp: boolean;
+}
 
-  // Índices del mapeo estándar: cruceta 12–15, gatillos 6–7.
-  if (pulsado(14)) moveX -= 1;
-  if (pulsado(15)) moveX += 1;
-  if (pulsado(12)) moveY -= 1;
-  if (pulsado(13)) moveY += 1;
+interface TapPendiente {
+  shot: ShotType;
+  aimX: number;
+  aimY: number;
+  down: boolean;
+  approach: boolean;
+}
 
-  const gatilloIzquierdo = pad.buttons[6]?.value ?? 0;
-  const gatilloDerecho = pad.buttons[7]?.value ?? 0;
-  const sprint =
-    pulsado(6) || pulsado(7) || gatilloIzquierdo > 0.45 || gatilloDerecho > 0.45;
-
-  return {
-    moveX,
-    moveY,
-    sprint,
-    flatHeld: pulsado(0),
-    topspinHeld: pulsado(1),
-    sliceHeld: pulsado(2),
-    lobHeld: pulsado(3),
-    flatPressed: acabaDePulsar(0),
-    topspinPressed: acabaDePulsar(1),
-    slicePressed: acabaDePulsar(2),
-    lobPressed: acabaDePulsar(3),
-    specialPressed: acabaDePulsar(4),
-    divePressed: acabaDePulsar(5),
-    orderPressed: acabaDePulsar(8),
-    pausePressed: acabaDePulsar(9),
-    cameraPressed: acabaDePulsar(10),
-    challengePressed: acabaDePulsar(11),
-    flatReleased: acabaDeSoltar(0),
-    topspinReleased: acabaDeSoltar(1),
-    sliceReleased: acabaDeSoltar(2),
-    lobReleased: acabaDeSoltar(3),
-    anyConfirmPressed: acabaDePulsar(0) || acabaDePulsar(9),
-    botones,
-  };
+function limitar(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
 }
 
 /**
- * Entrada de teclado, ratón y mando.
- * Mapeo estándar:
- * - Stick izquierdo / D-Pad: movimiento y dirección del saque
- * - A: plano | B: liftado | X: cortado | Y: globo
- * - LT/RT: sprint | LB: especial | RB: estirada
- * - Back: orden táctica | L3: cámara | R3: Ojo de Halcón | Start: pausa
+ * Entrada unificada de ratón y táctil mediante Pointer Events, con teclado como
+ * alternativa de escritorio. Sin Gamepad: los campos de mando del protocolo se
+ * mantienen siempre a false/'' por compatibilidad con el multijugador existente.
+ *
+ * Gesto Retro Slam:
+ * - El jugador corre solo hacia la bola (lo resuelve el motor).
+ * - Mantener y arrastrar hacia abajo/atrás carga potencia; izquierda/derecha apunta.
+ * - Tocar la bola elige efecto según la zona: arriba topspin, lados slice,
+ *   abajo dejada/backspin, centro plano.
+ * - Deslizar hacia arriba sobre la bola = globo; deslizar arriba rápido fuera = subir a la red.
+ * - En el saque: mantener suelta en el momento justo; la zona elegida marca el efecto.
  */
 export class InputManager {
   private readonly keys = new Set<string>();
   private readonly pressedKeys = new Set<string>();
   private readonly releasedKeys = new Set<string>();
-  private mouseLeftHeld = false;
-  private mouseRightHeld = false;
-  private mouseLeftPressed = false;
-  private mouseRightPressed = false;
-  private mouseLeftReleased = false;
-  private mouseRightReleased = false;
-  private ratonGolpe = false;
-  private golpeRaton: ShotType = 'flat';
-  private ruedaDelta = 0;
-  private punteroX = 0;
-  private punteroY = 0;
-  private botonesMandoPrevios: boolean[] = [];
-  private identidadMandoPrevia = '';
-  private indiceMando: number | null = null;
-  private gamepadEnabled = true;
+  private teclas: Record<AccionTeclado, string> = { ...TECLAS_POR_DEFECTO };
   private attachedElement: HTMLElement | null = null;
   private enabled = true;
-  private teclas: Record<AccionTeclado, string> = { ...TECLAS_POR_DEFECTO };
-  private virtualHeld = new Set<AccionTeclado>();
-  private virtualPressed = new Set<AccionTeclado>();
-  private virtualReleased = new Set<AccionTeclado>();
 
-  /** Reasigna los códigos de teclado de cada acción (teclas clásicas sin compilar). */
+  // Contexto de combate (lo actualiza main antes de cada poll).
+  private contexto: ContextoCombate = { bola: null, esSaque: false };
+
+  // Estado del gesto pointer activo.
+  private pointerId: number | null = null;
+  private ptrDown = false;
+  private ptrStartX = 0.5;
+  private ptrStartY = 0.5;
+  private ptrX = 0.5;
+  private ptrY = 0.5;
+  private ptrDownTime = 0;
+  private ptrMoved = false;
+  private ptrStartedOnBall = false;
+  private ptrCharging = false;
+  private ptrZone: ZonaContacto = 'ninguna';
+  private ptrShot: ShotType = 'flat';
+  private ptrSwipeUp = false;
+  private ptrApproach = false;
+  private tapPendiente: TapPendiente | null = null;
+  private approachTimer = 0;
+
+  // Último indicador para dibujar en el canvas.
+  private indicador: IndicadorPointer = {
+    active: false,
+    startX: 0.5,
+    startY: 0.5,
+    x: 0.5,
+    y: 0.5,
+    charging: false,
+    zone: 'ninguna',
+    shot: 'flat',
+    aimX: 0,
+    aimY: -0.6,
+    onBall: false,
+    swipeUp: false,
+  };
+
   setTeclas(teclas: Partial<Record<AccionTeclado, string>>): void {
     this.teclas = { ...this.teclas, ...teclas };
   }
 
-  /** Botones táctiles en pantalla: pulsan las mismas acciones que el teclado. */
-  setVirtual(accion: AccionTeclado, pulsado: boolean): void {
-    if (pulsado) {
-      if (!this.virtualHeld.has(accion)) this.virtualPressed.add(accion);
-      this.virtualHeld.add(accion);
-    } else if (this.virtualHeld.has(accion)) {
-      this.virtualHeld.delete(accion);
-      this.virtualReleased.add(accion);
-    }
+  /** Compatibilidad: el mando está desactivado por diseño en esta versión. */
+  setGamepadEnabled(_enabled: boolean): void {
+    // No-op intencional: sin soporte de Gamepad.
   }
 
-  /** Vibración ligera del mando en golpes perfectos o puntos decisivos. */
-  vibrar(duracionMs = 60, intensidad = 0.35): void {
-    if (!this.gamepadEnabled || typeof navigator === 'undefined' || !navigator.getGamepads) return;
-    const pads = Array.from(navigator.getGamepads()).filter((p): p is Gamepad => p !== null && p.connected);
-    for (const pad of pads) {
-      const actuador = (
-        pad as Gamepad & {
-          vibrationActuator?: { playEffect?: (tipo: string, params: Record<string, number>) => Promise<unknown> };
-        }
-      ).vibrationActuator;
-      try {
-        void actuador
-          ?.playEffect?.('dual-rumble', {
-            startDelay: 0,
-            duration: Math.max(20, Math.min(400, duracionMs)),
-            weakMagnitude: Math.max(0, Math.min(1, intensidad)),
-            strongMagnitude: Math.max(0, Math.min(1, intensidad * 0.7)),
-          })
-          ?.catch(() => undefined);
-      } catch {
-        // Algunos navegadores exponen el actuador pero lo rechazan según el contexto.
-      }
-    }
+  vibrar(_duracionMs = 60, _intensidad = 0.35): void {
+    // Sin vibración: no hay soporte de mando.
   }
 
-  private readonly alConectarMando = (event: GamepadEvent): void => {
-    if (this.indiceMando === null) this.indiceMando = event.gamepad.index;
-  };
+  setContextoCombate(contexto: ContextoCombate): void {
+    this.contexto = contexto;
+  }
 
-  private readonly alDesconectarMando = (event: GamepadEvent): void => {
-    if (this.indiceMando !== event.gamepad.index) return;
-    this.indiceMando = null;
-    this.botonesMandoPrevios = [];
-    this.identidadMandoPrevia = '';
-  };
+  getIndicadorPointer(): IndicadorPointer {
+    return this.indicador;
+  }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (
@@ -202,7 +145,6 @@ export class InputManager {
     ) {
       return;
     }
-    // No secuestrar atajos del navegador (Ctrl+V al pegar códigos, Ctrl+C, etc.).
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = e.code;
     if (
@@ -214,103 +156,244 @@ export class InputManager {
     ) {
       e.preventDefault();
     }
-    if (!this.keys.has(code)) {
-      this.pressedKeys.add(code);
-    }
+    if (!this.keys.has(code)) this.pressedKeys.add(code);
     this.keys.add(code);
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     const code = e.code;
-    if (this.keys.has(code)) {
-      this.releasedKeys.add(code);
-    }
+    if (this.keys.has(code)) this.releasedKeys.add(code);
     this.keys.delete(code);
   };
 
-  private readonly onMouseDown = (e: MouseEvent): void => {
-    if (!this.enabled) return;
-    if (e.button === 0) {
-      if (!this.mouseLeftHeld) this.mouseLeftPressed = true;
-      this.mouseLeftHeld = true;
-      this.ratonGolpe = true;
-    } else if (e.button === 2) {
-      if (!this.mouseRightHeld) this.mouseRightPressed = true;
-      this.mouseRightHeld = true;
-    }
-  };
-
-  private readonly onMouseUp = (e: MouseEvent): void => {
-    if (e.button === 0 && this.mouseLeftHeld) {
-      this.mouseLeftHeld = false;
-      this.mouseLeftReleased = true;
-    } else if (e.button === 2 && this.mouseRightHeld) {
-      this.mouseRightHeld = false;
-      this.mouseRightReleased = true;
-    }
-  };
-
-  private readonly onContextMenu = (e: MouseEvent): void => {
-    e.preventDefault();
-  };
-
-  private readonly onPointerMove = (e: MouseEvent): void => {
+  private coordenadasCanvas(e: PointerEvent): { nx: number; ny: number } {
     const el = this.attachedElement;
-    if (!el) return;
+    if (!el) return { nx: 0.5, ny: 0.5 };
     const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const dentro =
-      e.clientX >= rect.left &&
-      e.clientX <= rect.right &&
-      e.clientY >= rect.top &&
-      e.clientY <= rect.bottom;
-    if (!dentro) return;
-    this.punteroX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
-    this.punteroY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
-  };
-
-  private readonly onWheel = (e: WheelEvent): void => {
-    if (!this.enabled) return;
-    e.preventDefault();
-    this.ruedaDelta += e.deltaY;
-    if (Math.abs(e.deltaY) < 1) return;
-    const actual = GOLPES_RUEDA_RATON.indexOf(this.golpeRaton);
-    const paso = e.deltaY > 0 ? 1 : -1;
-    const siguiente =
-      (actual + paso + GOLPES_RUEDA_RATON.length) % GOLPES_RUEDA_RATON.length;
-    this.golpeRaton = GOLPES_RUEDA_RATON[siguiente] ?? 'flat';
-  };
-
-  /** Golpe seleccionado con la rueda del ratón (para HUD). */
-  getGolpeRaton(): ShotType {
-    return this.golpeRaton;
+    if (rect.width <= 0 || rect.height <= 0) return { nx: 0.5, ny: 0.5 };
+    return {
+      nx: limitar((e.clientX - rect.left) / rect.width, -0.3, 1.3),
+      ny: limitar((e.clientY - rect.top) / rect.height, -0.3, 1.3),
+    };
   }
+
+  /** Determina la zona de contacto de la bola tocada (en píxeles CSS reales). */
+  private detectarZona(nx: number, ny: number): { onBall: boolean; zone: ZonaContacto } {
+    const bola = this.contexto.bola;
+    const el = this.attachedElement;
+    if (!bola || !el) return { onBall: false, zone: 'ninguna' };
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { onBall: false, zone: 'ninguna' };
+    const px = nx * rect.width;
+    const py = ny * rect.height;
+    const bx = bola.x * rect.width;
+    const by = bola.y * rect.height;
+    const radioPx = Math.max(42, bola.r * rect.width * 2.8, Math.min(rect.width, rect.height) * 0.085);
+    const dx = px - bx;
+    const dy = py - by;
+    if (Math.hypot(dx, dy) > radioPx * 1.6) return { onBall: false, zone: 'ninguna' };
+    const rx = dx / radioPx;
+    const ry = dy / radioPx;
+    if (ry < -0.22 && Math.abs(ry) >= Math.abs(rx) * 0.65) return { onBall: true, zone: 'arriba' };
+    if (ry > 0.22 && Math.abs(ry) >= Math.abs(rx) * 0.65) return { onBall: true, zone: 'abajo' };
+    if (Math.abs(rx) > 0.26) return { onBall: true, zone: rx < 0 ? 'izquierda' : 'derecha' };
+    return { onBall: true, zone: 'centro' };
+  }
+
+  private golpeDeZona(zona: ZonaContacto): ShotType {
+    if (zona === 'arriba') return 'topspin';
+    if (zona === 'abajo') return 'drop';
+    if (zona === 'izquierda' || zona === 'derecha') return 'slice';
+    return 'flat';
+  }
+
+  /** Puntería horizontal del gesto: el puntero manda en X; la profundidad va por tipo de golpe. */
+  private calcularPunteria(shot: ShotType, nx: number): { aimX: number; aimY: number } {
+    const aimX = limitar((nx - 0.5) * 2, -1, 1);
+    const aimY =
+      shot === 'lob'
+        ? -0.86
+        : shot === 'drop'
+          ? 0.26
+          : shot === 'volley'
+            ? -0.7
+            : -0.64;
+    return { aimX, aimY };
+  }
+
+  private actualizarIndicador(): void {
+    const aim = this.calcularPunteria(this.ptrShot, this.ptrX);
+    this.indicador = {
+      active: this.ptrDown,
+      startX: this.ptrStartX,
+      startY: this.ptrStartY,
+      x: this.ptrX,
+      y: this.ptrY,
+      charging: this.ptrCharging,
+      zone: this.ptrZone,
+      shot: this.ptrShot,
+      aimX: aim.aimX,
+      aimY: aim.aimY,
+      onBall: this.ptrStartedOnBall,
+      swipeUp: this.ptrSwipeUp,
+    };
+  }
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (!this.enabled || this.pointerId !== null) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    const el = this.attachedElement;
+    try {
+      el?.setPointerCapture(e.pointerId);
+    } catch {
+      // Algunos navegadores no permiten capturar si el puntero ya se liberó.
+    }
+    const { nx, ny } = this.coordenadasCanvas(e);
+    this.pointerId = e.pointerId;
+    this.ptrDown = true;
+    this.ptrStartX = nx;
+    this.ptrStartY = ny;
+    this.ptrX = nx;
+    this.ptrY = ny;
+    this.ptrDownTime = performance.now();
+    this.ptrMoved = false;
+    this.ptrCharging = false;
+    this.ptrSwipeUp = false;
+    this.ptrApproach = false;
+    const deteccion = this.detectarZona(nx, ny);
+    this.ptrStartedOnBall = deteccion.onBall;
+    this.ptrZone = deteccion.zone;
+    this.ptrShot = this.golpeDeZona(deteccion.zone);
+    this.actualizarIndicador();
+  };
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    if (!this.enabled || this.pointerId !== e.pointerId || !this.ptrDown) return;
+    e.preventDefault();
+    const el = this.attachedElement;
+    const rect = el?.getBoundingClientRect();
+    const { nx, ny } = this.coordenadasCanvas(e);
+    this.ptrX = nx;
+    this.ptrY = ny;
+    const ancho = rect && rect.width > 0 ? rect.width : 1;
+    const alto = rect && rect.height > 0 ? rect.height : 1;
+    const dxPx = (nx - this.ptrStartX) * ancho;
+    const dyPx = (ny - this.ptrStartY) * alto;
+    const distanciaPx = Math.hypot(dxPx, dyPx);
+    const transcurrido = performance.now() - this.ptrDownTime;
+    if (distanciaPx > 9) this.ptrMoved = true;
+    if (!this.ptrCharging && (this.ptrMoved || transcurrido > 165)) {
+      this.ptrCharging = true;
+    }
+    if (this.ptrCharging) {
+      const dx = nx - this.ptrStartX;
+      const dy = ny - this.ptrStartY;
+      // Deslizar hacia arriba: globo si empezó sobre la bola; si no, subida a la red.
+      if (dy < -0.075 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+        if (this.ptrStartedOnBall) {
+          this.ptrSwipeUp = true;
+          this.ptrShot = 'lob';
+          this.ptrZone = 'arriba';
+        } else if (transcurrido < 240) {
+          this.ptrApproach = true;
+        }
+      } else if (this.ptrSwipeUp && dy > -0.035) {
+        this.ptrSwipeUp = false;
+        this.ptrShot = this.golpeDeZona(this.ptrZone);
+      }
+    }
+    this.actualizarIndicador();
+  };
+
+  private finalizarPointer(e: PointerEvent, cancelado: boolean): void {
+    if (this.pointerId !== e.pointerId || !this.ptrDown) return;
+    if (!cancelado) e.preventDefault();
+    const el = this.attachedElement;
+    try {
+      if (el?.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    } catch {
+      // captura ya liberada
+    }
+    const duracion = performance.now() - this.ptrDownTime;
+    const dx = this.ptrX - this.ptrStartX;
+    const dy = this.ptrY - this.ptrStartY;
+    const swipeArribaRapido = dy < -0.075 && Math.abs(dy) > Math.abs(dx) * 1.1 && duracion < 260;
+
+    if (!cancelado) {
+      if (this.ptrCharging) {
+        if (this.ptrApproach && !this.ptrStartedOnBall && swipeArribaRapido) {
+          // Gesto rápido hacia arriba fuera de la bola: subir a la red y volear.
+          this.approachTimer = 1.15;
+          this.tapPendiente = null;
+        } else {
+          const shot = this.ptrSwipeUp ? 'lob' : this.ptrShot;
+          const aim = this.calcularPunteria(shot, this.ptrX);
+          this.tapPendiente = {
+            shot,
+            aimX: aim.aimX,
+            aimY: aim.aimY,
+            down: shot === 'drop',
+            approach: false,
+          };
+        }
+      } else {
+        // Toque rápido: el efecto lo decide la zona de la bola pulsada.
+        const shotTap: ShotType =
+          this.ptrStartedOnBall && swipeArribaRapido ? 'lob' : this.ptrStartedOnBall ? this.ptrShot : 'flat';
+        if (!this.ptrStartedOnBall && swipeArribaRapido) {
+          this.approachTimer = 1.15;
+          this.tapPendiente = null;
+        } else {
+          const aim = this.calcularPunteria(shotTap, this.ptrStartX || this.ptrX);
+          this.tapPendiente = {
+            shot: shotTap,
+            aimX: aim.aimX,
+            aimY: aim.aimY,
+            down: shotTap === 'drop',
+            approach: false,
+          };
+        }
+      }
+    }
+    this.pointerId = null;
+    this.ptrDown = false;
+    this.ptrCharging = false;
+    this.ptrSwipeUp = false;
+    this.ptrApproach = false;
+    this.actualizarIndicador();
+    this.indicador.active = false;
+  }
+
+  private readonly onPointerUp = (e: PointerEvent): void => this.finalizarPointer(e, false);
+  private readonly onPointerCancel = (e: PointerEvent): void => this.finalizarPointer(e, true);
+
+  private readonly onContextMenu = (e: Event): void => {
+    e.preventDefault();
+  };
 
   private readonly onBlur = (): void => {
     for (const code of this.keys) this.releasedKeys.add(code);
     this.keys.clear();
-    for (const accion of this.virtualHeld) this.virtualReleased.add(accion);
-    this.virtualHeld.clear();
-    const soltarRatonIzquierdo = this.mouseLeftHeld;
-    const soltarRatonDerecho = this.mouseRightHeld;
-    this.mouseLeftHeld = false;
-    this.mouseRightHeld = false;
-    this.mouseLeftReleased ||= soltarRatonIzquierdo;
-    this.mouseRightReleased ||= soltarRatonDerecho;
+    this.pointerId = null;
+    this.ptrDown = false;
+    this.ptrCharging = false;
+    this.tapPendiente = null;
+    this.actualizarIndicador();
+    this.indicador.active = false;
   };
 
   attach(surfaceEl: HTMLElement): void {
     this.detach();
     this.attachedElement = surfaceEl;
+    surfaceEl.style.touchAction = 'none';
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
-    window.addEventListener('gamepadconnected', this.alConectarMando);
-    window.addEventListener('gamepaddisconnected', this.alDesconectarMando);
-    surfaceEl.addEventListener('mousedown', this.onMouseDown);
-    surfaceEl.addEventListener('wheel', this.onWheel, { passive: false });
-    window.addEventListener('mousemove', this.onPointerMove);
-    window.addEventListener('mouseup', this.onMouseUp);
+    surfaceEl.addEventListener('pointerdown', this.onPointerDown);
+    surfaceEl.addEventListener('pointermove', this.onPointerMove);
+    surfaceEl.addEventListener('pointerup', this.onPointerUp);
+    surfaceEl.addEventListener('pointercancel', this.onPointerCancel);
     surfaceEl.addEventListener('contextmenu', this.onContextMenu);
   }
 
@@ -318,142 +401,151 @@ export class InputManager {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
-    window.removeEventListener('gamepadconnected', this.alConectarMando);
-    window.removeEventListener('gamepaddisconnected', this.alDesconectarMando);
-    window.removeEventListener('mousemove', this.onPointerMove);
-    window.removeEventListener('mouseup', this.onMouseUp);
     if (this.attachedElement) {
-      this.attachedElement.removeEventListener('mousedown', this.onMouseDown);
-      this.attachedElement.removeEventListener('wheel', this.onWheel);
+      this.attachedElement.removeEventListener('pointerdown', this.onPointerDown);
+      this.attachedElement.removeEventListener('pointermove', this.onPointerMove);
+      this.attachedElement.removeEventListener('pointerup', this.onPointerUp);
+      this.attachedElement.removeEventListener('pointercancel', this.onPointerCancel);
       this.attachedElement.removeEventListener('contextmenu', this.onContextMenu);
       this.attachedElement = null;
     }
   }
 
-  setGamepadEnabled(enabled: boolean): void {
-    this.gamepadEnabled = enabled;
+  setMatchControlsEnabled(enabled: boolean): void {
+    this.enabled = enabled;
     if (!enabled) {
-      this.botonesMandoPrevios = [];
-      this.identidadMandoPrevia = '';
-      this.indiceMando = null;
+      this.tapPendiente = null;
+      this.pointerId = null;
+      this.ptrDown = false;
+      this.ptrCharging = false;
+      this.approachTimer = 0;
+      this.actualizarIndicador();
+      this.indicador.active = false;
     }
   }
 
-  setMatchControlsEnabled(enabled: boolean): void {
-    this.enabled = enabled;
-  }
-
   poll(): GameInputState {
-    let moveX = 0;
-    let moveY = 0;
-
     const pulsada = (accion: AccionTeclado): boolean =>
-      this.virtualHeld.has(accion) ||
       teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.keys.has(c));
     const acabaDePulsar = (accion: AccionTeclado): boolean =>
-      this.virtualPressed.has(accion) ||
       teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.pressedKeys.has(c));
     const acabaDeSoltar = (accion: AccionTeclado): boolean =>
-      this.virtualReleased.has(accion) ||
       teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.releasedKeys.has(c));
 
+    let moveX = 0;
+    let moveY = 0;
     if (pulsada('izquierda')) moveX -= 1;
     if (pulsada('derecha')) moveX += 1;
     if (pulsada('arriba')) moveY -= 1;
     if (pulsada('abajo')) moveY += 1;
 
-    let sprint = pulsada('sprint');
-    let flatHeld = pulsada('plano') || this.mouseLeftHeld;
-    let topspinHeld = pulsada('liftado') || this.mouseRightHeld;
+    // Teclado como alternativa de escritorio.
+    let flatHeld = pulsada('plano');
+    let topspinHeld = pulsada('liftado');
     let sliceHeld = pulsada('cortado');
     let lobHeld = pulsada('globo');
-    const passingHeld = pulsada('passing');
-    let flatPressed = acabaDePulsar('plano') || this.mouseLeftPressed;
-    let topspinPressed = acabaDePulsar('liftado') || this.mouseRightPressed;
-    let slicePressed = acabaDePulsar('cortado');
-    let lobPressed = acabaDePulsar('globo');
+    let passingHeld = pulsada('passing');
+    const flatPressed = acabaDePulsar('plano');
+    const topspinPressed = acabaDePulsar('liftado');
+    const slicePressed = acabaDePulsar('cortado');
+    const lobPressed = acabaDePulsar('globo');
     const passingPressed = acabaDePulsar('passing');
-    let flatReleased = acabaDeSoltar('plano') || this.mouseLeftReleased;
-    let topspinReleased = acabaDeSoltar('liftado') || this.mouseRightReleased;
+    let flatReleased = acabaDeSoltar('plano');
+    let topspinReleased = acabaDeSoltar('liftado');
     let sliceReleased = acabaDeSoltar('cortado');
     let lobReleased = acabaDeSoltar('globo');
-    const passingReleased = acabaDeSoltar('passing');
-    let specialPressed = acabaDePulsar('especial');
-    let divePressed = acabaDePulsar('estirada');
-    let orderPressed = acabaDePulsar('orden');
-    let cameraPressed = acabaDePulsar('camara');
-    let challengePressed = acabaDePulsar('halcon');
+    let passingReleased = acabaDeSoltar('passing');
+    let downHeld = moveY > 0.45;
+    const sprint = pulsada('sprint');
+    let punteroX: number | undefined;
+    let punteroY: number | undefined;
+    let golpeRaton: ShotType | undefined;
+    let ratonGolpe = false;
+    let hayGestoPointer = false;
+
+    const aplicarGolpe = (
+      shot: ShotType,
+      esSoltar: boolean,
+      esMantener: boolean,
+    ): void => {
+      if (shot === 'flat') {
+        if (esMantener) flatHeld = true;
+        if (esSoltar) flatReleased = true;
+      } else if (shot === 'topspin') {
+        if (esMantener) topspinHeld = true;
+        if (esSoltar) topspinReleased = true;
+      } else if (shot === 'slice') {
+        if (esMantener) sliceHeld = true;
+        if (esSoltar) sliceReleased = true;
+      } else if (shot === 'lob') {
+        if (esMantener) lobHeld = true;
+        if (esSoltar) lobReleased = true;
+      } else if (shot === 'drop') {
+        downHeld = true;
+        if (esMantener) lobHeld = true;
+        if (esSoltar) lobReleased = true;
+      } else if (shot === 'passing') {
+        if (esMantener) passingHeld = true;
+        if (esSoltar) passingReleased = true;
+      }
+    };
+
+    // Mantener pulsado sin mover también inicia la carga tras un breve umbral (tap vs hold).
+    if (this.ptrDown && !this.ptrCharging && performance.now() - this.ptrDownTime > 165) {
+      this.ptrCharging = true;
+      this.actualizarIndicador();
+    }
+    if (this.ptrDown) {
+      hayGestoPointer = true;
+      const shotActivo = this.ptrShot;
+      const aim = this.calcularPunteria(shotActivo, this.ptrX);
+      punteroX = aim.aimX;
+      punteroY = aim.aimY;
+      golpeRaton = shotActivo;
+      ratonGolpe = true;
+      if (this.ptrCharging && !this.ptrApproach) {
+        aplicarGolpe(shotActivo, false, true);
+      }
+      if (this.contexto.esSaque) {
+        // En el saque el arrastre horizontal apunta el servicio.
+        moveX = limitar((this.ptrX - 0.5) * 2, -1, 1);
+        moveY = 0;
+      }
+    } else if (this.tapPendiente) {
+      const tap = this.tapPendiente;
+      this.tapPendiente = null;
+      hayGestoPointer = true;
+      punteroX = tap.aimX;
+      punteroY = tap.aimY;
+      golpeRaton = tap.shot;
+      ratonGolpe = true;
+      if (tap.down) downHeld = true;
+      aplicarGolpe(tap.shot, true, false);
+      if (tap.approach) this.approachTimer = 0.9;
+    }
+
+    // Subida a la red tras deslizar hacia arriba (latcheo breve).
+    if (this.approachTimer > 0 && !this.ptrDown) {
+      this.approachTimer = Math.max(0, this.approachTimer - 0.016);
+      if (!hayGestoPointer) {
+        moveX = 0;
+        moveY = -1;
+      }
+    }
+
+    const specialPressed = acabaDePulsar('especial');
+    const divePressed = acabaDePulsar('estirada');
+    const orderPressed = acabaDePulsar('orden');
+    const cameraPressed = acabaDePulsar('camara');
+    const challengePressed = acabaDePulsar('halcon');
     const mutePressed = this.pressedKeys.has('KeyM');
-    let pausePressed = acabaDePulsar('pausa');
-    let anyConfirmPressed =
+    const pausePressed = acabaDePulsar('pausa');
+    const anyConfirmPressed =
       this.pressedKeys.has('Enter') ||
       acabaDePulsar('especial') ||
       acabaDePulsar('plano') ||
-      this.mouseLeftReleased;
+      (hayGestoPointer && ratonGolpe);
 
-    let gamepadConnected = false;
-    let gamepadName = '';
-
-    if (this.gamepadEnabled && typeof navigator !== 'undefined' && navigator.getGamepads) {
-      const pads = navigator.getGamepads();
-      const preferido =
-        this.indiceMando === null ? null : (pads[this.indiceMando] ?? null);
-      const pad =
-        preferido?.connected
-          ? preferido
-          : Array.from(pads).find((p): p is Gamepad => p !== null && p.connected) ?? null;
-      if (pad) {
-        gamepadConnected = true;
-        gamepadName = pad.id || 'Gamepad';
-        this.indiceMando = pad.index;
-        const identidad = `${pad.index}:${pad.id}`;
-        const botonesAnteriores =
-          this.identidadMandoPrevia === identidad ? this.botonesMandoPrevios : [];
-        const mando = mapearEntradaMando(pad, botonesAnteriores);
-        moveX += mando.moveX;
-        moveY += mando.moveY;
-        sprint ||= mando.sprint;
-        flatHeld ||= mando.flatHeld;
-        topspinHeld ||= mando.topspinHeld;
-        sliceHeld ||= mando.sliceHeld;
-        lobHeld ||= mando.lobHeld;
-        flatPressed ||= mando.flatPressed;
-        topspinPressed ||= mando.topspinPressed;
-        slicePressed ||= mando.slicePressed;
-        lobPressed ||= mando.lobPressed;
-        specialPressed ||= mando.specialPressed;
-        divePressed ||= mando.divePressed;
-        orderPressed ||= mando.orderPressed;
-        cameraPressed ||= mando.cameraPressed;
-        challengePressed ||= mando.challengePressed;
-        pausePressed ||= mando.pausePressed;
-        flatReleased ||= mando.flatReleased;
-        topspinReleased ||= mando.topspinReleased;
-        sliceReleased ||= mando.sliceReleased;
-        lobReleased ||= mando.lobReleased;
-        anyConfirmPressed ||= mando.anyConfirmPressed;
-        this.botonesMandoPrevios = mando.botones;
-        this.identidadMandoPrevia = identidad;
-      } else {
-        this.botonesMandoPrevios = [];
-        this.identidadMandoPrevia = '';
-        this.indiceMando = null;
-      }
-    } else {
-      this.botonesMandoPrevios = [];
-      this.identidadMandoPrevia = '';
-      this.indiceMando = null;
-    }
-
-    const len = Math.hypot(moveX, moveY);
-    if (len > 1) {
-      moveX /= len;
-      moveY /= len;
-    }
-
-    const downHeld = moveY > 0.45;
-
-    // Leer los flancos antes de limpiar los buffers del sondeo.
     let tecnicaSlot: number | undefined;
     if (this.pressedKeys.has('Digit1')) tecnicaSlot = 0;
     else if (this.pressedKeys.has('Digit2')) tecnicaSlot = 1;
@@ -462,15 +554,12 @@ export class InputManager {
 
     this.pressedKeys.clear();
     this.releasedKeys.clear();
-    this.virtualPressed.clear();
-    this.virtualReleased.clear();
-    this.mouseLeftPressed = false;
-    this.mouseRightPressed = false;
-    this.mouseLeftReleased = false;
-    this.mouseRightReleased = false;
-    if (!this.mouseLeftHeld && !this.mouseLeftReleased) this.ratonGolpe = false;
-    const ruedaDelta = this.ruedaDelta;
-    this.ruedaDelta = 0;
+
+    const len = Math.hypot(moveX, moveY);
+    if (len > 1) {
+      moveX /= len;
+      moveY /= len;
+    }
 
     return {
       moveX,
@@ -500,13 +589,13 @@ export class InputManager {
       lobReleased,
       passingReleased,
       anyConfirmPressed,
-      gamepadConnected,
-      gamepadName,
-      punteroX: this.punteroX,
-      punteroY: this.punteroY,
-      golpeRaton: this.golpeRaton,
-      ratonGolpe: this.ratonGolpe || this.mouseLeftReleased,
-      ruedaDelta,
+      gamepadConnected: false,
+      gamepadName: '',
+      punteroX,
+      punteroY,
+      golpeRaton,
+      ratonGolpe,
+      ruedaDelta: 0,
       tecnicaSlot,
       skipPressed,
     };

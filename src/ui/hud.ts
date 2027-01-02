@@ -23,7 +23,7 @@ type AvisoSink = (
 ) => void;
 
 /**
- * HUD DOM mínimo: botones de acción y estado del mando.
+ * HUD DOM mínimo: botones de acción táctiles y ayuda de controles pointer.
  * El marcador, medidores, redondel de saque, técnicas y avisos se dibujan en el canvas 2D.
  */
 export class MatchHUD {
@@ -33,7 +33,6 @@ export class MatchHUD {
   private botonCamara: HTMLButtonElement | null = null;
   private botonAudio: HTMLButtonElement | null = null;
   private botonPausa: HTMLButtonElement | null = null;
-  private estadoMando: HTMLElement | null = null;
   private callbacks: HudCallbacks | null = null;
   private avisoSink: AvisoSink | null = null;
 
@@ -49,16 +48,15 @@ export class MatchHUD {
     this.callbacks = callbacks;
     this.root.innerHTML = `
       <div class="hud-mando-pill" data-ref="mando" aria-live="polite">
-        <span class="hud-mando-luz"></span><span data-ref="mandoTexto">Buscando mando…</span>
+        <span class="hud-mando-luz"></span><span>RATÓN / TÁCTIL · ARRASTRA PARA CARGAR · TOCA LA BOLA PARA EFECTO</span>
       </div>
       <div class="hud-botones">
-        <button type="button" class="hud-mini-btn" data-ref="retar" title="Ojo de Halcón (C)">C · Ojo de Halcón</button>
-        <button type="button" class="hud-mini-btn" data-ref="camara" title="Cambiar cámara (V)">V · Cámara</button>
-        <button type="button" class="hud-mini-btn" data-ref="audio" title="Silenciar (M)">M · Audio</button>
-        <button type="button" class="hud-mini-btn" data-ref="pausa" title="Pausa (Esc)">ESC · Pausa</button>
+        <button type="button" class="hud-mini-btn" data-ref="retar" title="Ojo de Halcón (C)">Ojo de Halcón</button>
+        <button type="button" class="hud-mini-btn" data-ref="camara" title="Cambiar cámara (V)">Cámara</button>
+        <button type="button" class="hud-mini-btn" data-ref="audio" title="Silenciar (M)">Audio</button>
+        <button type="button" class="hud-mini-btn" data-ref="pausa" title="Pausa (Esc)">Pausa</button>
       </div>
     `;
-    this.estadoMando = this.root.querySelector('[data-ref="mando"]');
     this.botonRetar = this.root.querySelector('[data-ref="retar"]');
     this.botonCamara = this.root.querySelector('[data-ref="camara"]');
     this.botonAudio = this.root.querySelector('[data-ref="audio"]');
@@ -97,19 +95,10 @@ export class MatchHUD {
         broadcast: 'Broadcast',
         low: 'Baja',
       };
-      this.botonCamara.textContent = `V · ${etiqueta[opts.camera]}`;
+      this.botonCamara.textContent = `Cámara · ${etiqueta[opts.camera]}`;
     }
     if (this.botonAudio) {
-      this.botonAudio.textContent = opts.muted ? 'M · Silencio' : 'M · Audio';
-    }
-    if (this.estadoMando) {
-      const texto = this.estadoMando.querySelector('[data-ref="mandoTexto"]');
-      this.estadoMando.classList.toggle('conectado', opts.mandoConectado);
-      if (texto) {
-        texto.textContent = opts.mandoConectado
-          ? `Mando conectado · ${opts.nombreMando.slice(0, 26)}`
-          : 'Mando desconectado (pulsa un botón para activarlo)';
-      }
+      this.botonAudio.textContent = opts.muted ? 'Silencio' : 'Audio';
     }
   }
 }

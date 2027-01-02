@@ -4,9 +4,10 @@
  * HUD de transmisión, redondel de saque Tiebreak y carga de potencia junto al jugador.
  */
 import { CARGA_GOLPE, COURT, SAQUE, SURFACES } from '../core/constants';
+import type { IndicadorPointer } from '../core/input';
 import { TECNICAS, type TecnicaId } from '../engine/arcade';
 import type { VistaArcade } from '../engine/partidaArcade';
-import { getRadioBola, predictBallLanding } from '../engine/physics';
+import { getFactorRadioPresion, getRadioBola, predictBallLanding } from '../engine/physics';
 import { formatTennisPoints, type TennisMatch } from '../engine/partido';
 import type {
   ActorState,
@@ -35,11 +36,11 @@ interface TemaEscenario {
 const TEMAS_ESCENARIO: Record<EscenarioId, TemaEscenario> = {
   dura: {
     nombre: 'PISTA DURA',
-    cieloArriba: '#071226',
-    cieloAbajo: '#0d2544',
-    pista: '#1f5fae',
-    exterior: '#0d2038',
-    lineas: '#f8fafc',
+    cieloArriba: '#04101f',
+    cieloAbajo: '#0a2342',
+    pista: '#1658c8',
+    exterior: '#06162e',
+    lineas: '#ffffff',
     luz: '#ffe9b0',
     foco: 0.12,
     noche: false,
@@ -49,9 +50,9 @@ const TEMAS_ESCENARIO: Record<EscenarioId, TemaEscenario> = {
     nombre: 'TIERRA BATIDA',
     cieloArriba: '#1d0e08',
     cieloAbajo: '#3d1c0e',
-    pista: '#c05a2a',
-    exterior: '#743318',
-    lineas: '#fff7ed',
+    pista: '#d1602b',
+    exterior: '#6b2e13',
+    lineas: '#fffaf2',
     luz: '#ffb96b',
     foco: 0.1,
     noche: false,
@@ -59,11 +60,11 @@ const TEMAS_ESCENARIO: Record<EscenarioId, TemaEscenario> = {
   },
   hierba: {
     nombre: 'HIERBA',
-    cieloArriba: '#06180e',
-    cieloAbajo: '#0f3420',
-    pista: '#2f7a3c',
-    exterior: '#1b4523',
-    lineas: '#f8fafc',
+    cieloArriba: '#04150c',
+    cieloAbajo: '#0c2c1a',
+    pista: '#2f8f45',
+    exterior: '#103a1e',
+    lineas: '#ffffff',
     luz: '#d9ffd0',
     foco: 0.1,
     noche: false,
@@ -221,7 +222,6 @@ export class Renderer2D {
   private static readonly BASE_H = 360;
   private ancho = Renderer2D.BASE_W;
   private alto = Renderer2D.BASE_H;
-  private dpr = 1;
   private ventanaW = 0;
   private ventanaH = 0;
   private superficie: SurfaceId;
@@ -248,6 +248,7 @@ export class Renderer2D {
   private asientosPublico: Array<{ x: number; y: number; fila: number; color: string; piel: string; pelo: string }> = [];
   private climaEfectivo: ClimaId = 'despejado';
   private ultimoBoteTotal = -1;
+  private indicadorPointer: IndicadorPointer | null = null;
 
   private readonly alRedimensionar = (): void => this.resize();
 
@@ -279,6 +280,11 @@ export class Renderer2D {
     this.camara = modo;
     this.calcularLayout();
     this.construirFondo();
+  }
+
+  /** Indicador de arrastre/aim y zona de contacto activa del pointer. */
+  setIndicadorPointer(indicador: IndicadorPointer | null): void {
+    this.indicadorPointer = indicador;
   }
 
   setSurface(superficie: SurfaceId): void {
@@ -323,19 +329,18 @@ export class Renderer2D {
     this.ventanaH = vh;
     this.ancho = Renderer2D.BASE_W;
     this.alto = Renderer2D.BASE_H;
-    this.dpr = 1;
+    // Buffer lógico pixel-art 640×360; el CSS escala a pantalla completa manteniendo 16:9.
+    // Se cuantiza al píxel físico (devicePixelRatio) para que el escalado sea nítido.
+    const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
     this.canvas.width = this.ancho;
     this.canvas.height = this.alto;
-    // Escalado entero cuando cabe (pantallas de escritorio); en ventanas pequeñas se
-    // ajusta al ancho disponible manteniendo la relación 16:9 y el filtro pixelado.
     const bruto = Math.min(vw / this.ancho, vh / this.alto);
-    const escala = bruto >= 1 ? Math.max(1, Math.floor(bruto)) : bruto;
-    const cssW = Math.max(1, Math.round(this.ancho * escala));
-    const cssH = Math.max(1, Math.round(this.alto * escala));
+    const cssW = Math.max(1, Math.round((this.ancho * bruto * dpr)) / dpr);
+    const cssH = Math.max(1, Math.round((this.alto * bruto * dpr)) / dpr);
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
-    this.canvas.style.left = `${Math.floor((vw - cssW) / 2)}px`;
-    this.canvas.style.top = `${Math.floor((vh - cssH) / 2)}px`;
+    this.canvas.style.left = `${Math.floor(((vw - cssW) / 2) * dpr) / dpr}px`;
+    this.canvas.style.top = `${Math.floor(((vh - cssH) / 2) * dpr) / dpr}px`;
     this.canvas.style.imageRendering = 'pixelated';
     this.calcularLayout();
     this.construirFondo();
@@ -377,6 +382,28 @@ export class Renderer2D {
   mundoAPuntero(x: number, y: number): { x: number; y: number } {
     const p = this.proyectar(x, y, 0);
     return { x: (p.x / this.ancho) * 2 - 1, y: (p.y / this.alto) * 2 - 1 };
+  }
+
+  /** Posición normalizada de la bola en pantalla y radio visual para la zona de contacto táctil. */
+  obtenerBolaPantalla(match: TennisMatch): { x: number; y: number; r: number } {
+    const b = match.ball;
+    const pt = this.proyectar(b.x, b.y, Math.max(0, b.z));
+    const factor = this.factorRadioVisual(match);
+    const rPx = Math.max(
+      3.4,
+      this.radioBaseBola() * factor * this.proy.unitZ * pt.s * 2.7 * (this.ancho / 1280),
+    );
+    return { x: pt.x / this.ancho, y: pt.y / this.alto, r: rPx / this.ancho };
+  }
+
+  private radioBaseBola(): number {
+    return getRadioBola() / Math.max(0.1, getFactorRadioPresion());
+  }
+
+  private factorRadioVisual(match: TennisMatch): number {
+    if (!match.ball.inPlay || match.ball.lastTeam === null) return 1;
+    const receptor: 0 | 1 = match.ball.lastTeam === 0 ? 1 : 0;
+    return match.getFactorRadioClutch(receptor);
   }
 
   /* ==================== FONDO PROCEDURAL ==================== */
@@ -689,8 +716,21 @@ export class Renderer2D {
     };
     nino(-COURT.DOUBLES_HALF_X - 2.2, -COURT.HALF_Y - 1.2, '#facc15');
     nino(COURT.DOUBLES_HALF_X + 2.2, -COURT.HALF_Y - 1.2, '#facc15');
-    nino(-COURT.DOUBLES_HALF_X - 2.6, 0.6, '#38bdf8');
-    nino(COURT.DOUBLES_HALF_X + 2.6, 0.6, '#38bdf8');
+    // Recogepelotas agachados junto a la red, con balón en la mano.
+    const ninoAgachado = (x: number, y: number, color: string): void => {
+      const pt = this.proyectar(x, y, 0);
+      const k = Math.max(0.85, pt.s * 0.95);
+      pixel(pt.x - 3 * k, pt.baseY - 6 * k, 6 * k, 6 * k, color);
+      pixel(pt.x - 3 * k, pt.baseY - 3 * k, 2 * k, 3 * k, '#0b1020');
+      pixel(pt.x + 1 * k, pt.baseY - 3 * k, 2 * k, 3 * k, '#0b1020');
+      pixel(pt.x - 2 * k, pt.baseY - 12 * k, 4 * k, 4 * k, '#e0b48d');
+      pixel(pt.x - 3 * k, pt.baseY - 13 * k, 6 * k, 2 * k, color);
+      pixel(pt.x - 4 * k, pt.baseY - 9 * k, 2 * k, 4 * k, '#e0b48d');
+      pixel(pt.x + 2 * k, pt.baseY - 9 * k, 2 * k, 4 * k, '#e0b48d');
+      pixel(pt.x + 4 * k, pt.baseY - 7 * k, 2 * k, 2 * k, '#d6fe00');
+    };
+    ninoAgachado(-COURT.DOUBLES_HALF_X - 2.5, 0.7, '#38bdf8');
+    ninoAgachado(COURT.DOUBLES_HALF_X + 2.5, 0.7, '#38bdf8');
 
     // Jueces de línea en los laterales.
     for (const [lx, ly] of [
@@ -711,9 +751,16 @@ export class Renderer2D {
         pixel(b.x - 10, b.baseY - 9, 20, 2, lado === 0 ? '#f8fafc' : '#facc15');
         pixel(b.x - 9, b.baseY - 5, 2, 5, '#0b1020');
         pixel(b.x + 7, b.baseY - 5, 2, 5, '#0b1020');
-        // Bolsa de raquetas y toalla.
-        pixel(b.x - 14, b.baseY - 7, 3, 7, lado < 0 ? '#38bdf8' : '#fb923c');
-        pixel(b.x + 11, b.baseY - 7, 3, 7, lado < 0 ? '#38bdf8' : '#fb923c');
+        // Bolsa de tenis, botella y toalla en la banda.
+        const colorBolsa = lado < 0 ? '#2563eb' : '#ea580c';
+        pixel(b.x - 17, b.baseY - 8, 11, 7, '#0b1020');
+        pixel(b.x - 16, b.baseY - 7, 9, 5, colorBolsa);
+        pixel(b.x - 12, b.baseY - 9, 3, 2, '#f8fafc');
+        pixel(b.x + 11, b.baseY - 9, 3, 9, '#0b1020');
+        pixel(b.x + 12, b.baseY - 8, 1, 7, '#7dd3fc');
+        pixel(b.x + 12, b.baseY - 10, 1, 2, '#f8fafc');
+        pixel(b.x + 16, b.baseY - 5, 5, 4, '#e2e8f0');
+        pixel(b.x + 16, b.baseY - 3, 5, 1, '#38bdf8');
       }
     }
 
@@ -774,8 +821,8 @@ export class Renderer2D {
           ? 'rgba(255,255,255,0.045)'
           : 'rgba(0,0,0,0.12)'
         : claro
-          ? 'rgba(160,230,140,0.13)'
-          : 'rgba(0,30,10,0.16)';
+          ? 'rgba(190,255,160,0.22)'
+          : 'rgba(0,42,16,0.26)';
       this.rellenarQuad(ctx, -halfX, y, halfX, y2, color);
       indice += 1;
     }
@@ -869,7 +916,8 @@ export class Renderer2D {
     const ctx = this.ctx;
     const W = this.ancho;
     const H = this.alto;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    // El buffer lógico siempre es 640×360; el DPR solo cuantiza el tamaño CSS.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
     // Actualizar efectos.
@@ -891,6 +939,10 @@ export class Renderer2D {
           vida: 0.28,
           color: TECNICAS[arcade?.enVuelo?.id ?? 'meteoro_carmesi']?.color ?? '#ffffff',
         };
+        if (match.config.surface === 'tierra') {
+          // Pequeña nube de polvo de arcilla al botar.
+          this.spawnImpactBurst(match.ball.x, match.ball.y, 0.1, '#f2b27d', 8, 1.35);
+        }
       }
       this.ultimoBoteTotal = match.ball.totalBounces;
     }
@@ -934,6 +986,27 @@ export class Renderer2D {
     // Marcas de tierra (botes y deslizamientos).
     this.dibujarMarcas(ctx, match);
 
+    // Polvo de arcilla al deslizar o frenar sobre tierra batida.
+    if (match.config.surface === 'tierra') {
+      for (const actor of match.actors) {
+        if (actor.slideTimer > 0.02 && Math.sin(this.tiempo * 42 + actor.x * 3) > 0.35) {
+          const pt = this.proyectar(actor.x, actor.y, 0.05);
+          const u = Math.min(W, H) / 360;
+          this.particulas.push({
+            x: pt.x + (Math.random() - 0.5) * 8 * u,
+            y: pt.baseY - Math.random() * 3 * u,
+            vx: (Math.random() - 0.5) * 18 * u,
+            vy: -10 - Math.random() * 16 * u,
+            vida: 0.35,
+            vidaMax: 0.35,
+            color: '#f2c39b',
+            tam: 2 * pt.s,
+          });
+          if (this.particulas.length > 260) this.particulas.shift();
+        }
+      }
+    }
+
     // Marcador de bote previsto (ayuda opcional).
     if (!isDemo && this.ayudas) this.dibujarMarcadorBote(ctx, match, arcade);
 
@@ -950,16 +1023,18 @@ export class Renderer2D {
     const bolaLejana = bola.y < 0;
     const esHumano = (a: ActorState): boolean => !isDemo && a.controller === 'human';
 
+    const factorRadio = this.factorRadioVisual(match);
+
     // Capa lejana.
     for (const actor of actoresLejanos) this.dibujarJugador(ctx, actor, esHumano(actor), match);
-    if (bolaLejana) this.dibujarBola(ctx, match.ball, isDemo, arcade);
+    if (bolaLejana) this.dibujarBola(ctx, match.ball, isDemo, arcade, factorRadio);
 
     // Red (siempre entre ambos lados).
     this.dibujarRed(ctx, match);
 
     // Capa cercana.
     for (const actor of actoresCercanos) this.dibujarJugador(ctx, actor, esHumano(actor), match);
-    if (!bolaLejana) this.dibujarBola(ctx, match.ball, isDemo, arcade);
+    if (!bolaLejana) this.dibujarBola(ctx, match.ball, isDemo, arcade, factorRadio);
 
     // Partículas de impacto pixeladas.
     for (const p of this.particulas) {
@@ -978,6 +1053,11 @@ export class Renderer2D {
     if (this.destello > 0.01) {
       ctx.fillStyle = `rgba(255,255,255,${this.destello * 0.5})`;
       ctx.fillRect(0, 0, W, H);
+    }
+
+    // Indicador táctil/ratón: zona de contacto, arrastre, potencia y punto de mira.
+    if (!isDemo) {
+      this.dibujarIndicadorPointer(ctx, match, W, H);
     }
 
     // HUD dibujado en canvas.
@@ -1071,6 +1151,17 @@ export class Renderer2D {
       ctx.beginPath();
       ctx.ellipse(Math.round(pt.x), Math.round(pt.baseY), r, Math.max(1.5, r * 0.42), 0, 0, Math.PI * 2);
       ctx.stroke();
+      // Destello central nítido en el punto exacto del bote.
+      if (t < 0.45) {
+        const tf = 1 - t / 0.45;
+        ctx.globalAlpha = tf * 0.95;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(Math.round(pt.x), Math.round(pt.baseY), 5 * tf + 1.5, (5 * tf + 1.5) * 0.45, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(Math.round(pt.x) - 1, Math.round(pt.baseY - 9 * tf), 2, 18 * tf);
+        ctx.fillRect(Math.round(pt.x - 9 * tf), Math.round(pt.baseY) - 1, 18 * tf, 2);
+      }
       ctx.restore();
     }
   }
@@ -1162,7 +1253,10 @@ export class Renderer2D {
     const ball = match.ball;
     if (arcade && !arcade.bolaVisible) return;
     const pt = this.proyectar(ball.x, ball.y, 0);
-    const r = Math.max(3.4, getRadioBola() * this.proy.unitZ * pt.s * 2.9) * (1 + ball.z * 0.09);
+    const factorSombra = match.ball.inPlay && match.ball.lastTeam !== null
+      ? match.getFactorRadioClutch(match.ball.lastTeam === 0 ? 1 : 0)
+      : 1;
+    const r = Math.max(3.4, this.radioBaseBola() * factorSombra * this.proy.unitZ * pt.s * 2.9) * (1 + ball.z * 0.09);
     const alfa = limitar(0.42 - ball.z * 0.055, 0.1, 0.42);
     ctx.save();
     ctx.fillStyle = `rgba(0,0,0,${alfa})`;
@@ -1554,6 +1648,7 @@ export class Renderer2D {
     ball: BallState,
     isDemo: boolean,
     arcade: VistaArcade | null,
+    factorRadio = 1,
   ): void {
     if (!ball.inPlay && !ball.serveActive && ball.z <= 0.15) {
       // Bola muerta en el suelo.
@@ -1575,7 +1670,7 @@ export class Renderer2D {
 
     const pt = this.proyectar(ball.x, ball.y, ball.z);
     const u = (this.ancho / 1280) * pt.s;
-    const r = Math.max(3.4, getRadioBola() * this.proy.unitZ * pt.s * 2.7);
+    const r = Math.max(2.8, this.radioBaseBola() * factorRadio * this.proy.unitZ * pt.s * 2.7);
     const enVuelo = arcade?.enVuelo ?? null;
     const real = enVuelo ? (enVuelo.reflejoDe ?? enVuelo.id) : null;
     const colorTec = enVuelo ? TECNICAS[enVuelo.id].color : null;
@@ -1702,6 +1797,174 @@ export class Renderer2D {
   }
 
   /* ==================== HUD EN CANVAS ==================== */
+
+  /** Zona de contacto de la bola, arrastre pull-back, potencia y punto de mira. */
+  private dibujarIndicadorPointer(
+    ctx: CanvasRenderingContext2D,
+    match: TennisMatch,
+    W: number,
+    H: number,
+  ): void {
+    const ind = this.indicadorPointer;
+    if (!ind || !ind.active) return;
+    const u = Math.min(W, H) / 720;
+    const humano = match.getHumanActor();
+    const carga = humano ? limitar(humano.charge, 0, 1) : 0;
+    const coloresGolpe: Record<string, string> = {
+      flat: '#f8fafc',
+      topspin: '#facc15',
+      slice: '#38bdf8',
+      lob: '#86efac',
+      drop: '#f472b6',
+      passing: '#e879f9',
+      volley: '#fbbf24',
+      smash: '#fb923c',
+      special: '#fde047',
+    };
+    const colorGolpe = coloresGolpe[ind.shot] ?? '#f8fafc';
+    const etiquetas: Record<string, string> = {
+      flat: 'PLANO',
+      topspin: 'TOPSPIN',
+      slice: 'SLICE',
+      lob: 'GLOBO',
+      drop: 'DEJADA',
+      passing: 'PASSING',
+      volley: 'VOLEA',
+      smash: 'REMATE',
+      special: 'ESPECIAL',
+    };
+
+    // 1) Zona de contacto alrededor de la bola (para leer arriba/lados/abajo).
+    const bola = this.obtenerBolaPantalla(match);
+    const bx = bola.x * W;
+    const by = bola.y * H;
+    const br = bola.r * W;
+    const radio = Math.max(42, Math.min(W, H) * 0.145, br * 2.8);
+    ctx.save();
+    ctx.fillStyle = 'rgba(2,8,20,0.30)';
+    ctx.beginPath();
+    ctx.arc(bx, by, radio, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, 2.2 * u);
+    ctx.strokeStyle = 'rgba(248,250,252,0.85)';
+    ctx.beginPath();
+    ctx.arc(bx, by, radio, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const arco = (desde: number, hasta: number, color: string, grosor: number): void => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(2, grosor);
+      ctx.beginPath();
+      ctx.arc(bx, by, radio - Math.max(3, 5 * u), desde, hasta);
+      ctx.stroke();
+    };
+    // Arriba = topspin/globo; lados = slice; abajo = dejada; centro = plano.
+    const esArriba = ind.shot === 'topspin' || ind.shot === 'lob';
+    const esLado = ind.shot === 'slice';
+    const esAbajo = ind.shot === 'drop';
+    const esCentro = ind.shot === 'flat' || ind.shot === 'passing';
+    arco(-Math.PI * 0.72, -Math.PI * 0.28, '#facc15', esArriba ? 7 * u + 2 : 3);
+    arco(Math.PI * 0.72, Math.PI * 1.28, '#f472b6', esAbajo ? 7 * u + 2 : 3);
+    arco(-Math.PI * 0.22, Math.PI * 0.22, '#38bdf8', esLado ? 7 * u + 2 : 3);
+    arco(Math.PI * 0.78, Math.PI * 1.22, '#38bdf8', esLado ? 7 * u + 2 : 3);
+    if (esCentro) {
+      ctx.fillStyle = 'rgba(248,250,252,0.28)';
+      ctx.beginPath();
+      ctx.arc(bx, by, radio * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = colorGolpe;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bx, by, radio * 0.32, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Etiqueta del golpe seleccionado bajo la zona.
+    const textoGolpe = etiquetas[ind.shot] ?? ind.shot.toUpperCase();
+    ctx.font = `800 ${9 * u + 2}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const anchoEtiqueta = ctx.measureText(textoGolpe).width + 12 * u + 6;
+    ctx.fillStyle = 'rgba(2,8,20,0.82)';
+    rectRedondeado(ctx, bx - anchoEtiqueta / 2, by + radio + 4 * u, anchoEtiqueta, 13 * u + 6, 4 * u);
+    ctx.fill();
+    ctx.fillStyle = colorGolpe;
+    ctx.fillText(textoGolpe, bx, by + radio + 10.5 * u + 3);
+
+    // 2) Línea de arrastre pull-back, potencia y punto de mira.
+    if (ind.charging) {
+      const sx = ind.startX * W;
+      const sy = ind.startY * H;
+      const cx = ind.x * W;
+      const cy = ind.y * H;
+      const colorCarga =
+        carga > CARGA_GOLPE.UMBRAL_SOBRECARGA
+          ? '#f87171'
+          : carga >= CARGA_GOLPE.UMBRAL_CONTROL
+            ? '#facc15'
+            : '#a3e635';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(2,8,20,0.65)';
+      ctx.lineWidth = Math.max(4, 7 * u);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+      ctx.strokeStyle = colorCarga;
+      ctx.lineWidth = Math.max(2, 3.5 * u);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+      // Círculo de origen y de arrastre.
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(3, 5 * u), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = colorCarga;
+      ctx.strokeStyle = '#04101f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(5, 8 * u), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Barra de potencia junto al punto de arrastre.
+      const barW = 64 * u + 8;
+      const barH = 7 * u + 2;
+      const barX = cx - barW / 2;
+      const barY = cy + 14 * u;
+      ctx.fillStyle = 'rgba(2,8,20,0.85)';
+      rectRedondeado(ctx, barX - 2, barY - 2, barW + 4, barH + 4, 3);
+      ctx.fill();
+      ctx.fillStyle = colorCarga;
+      rectRedondeado(ctx, barX, barY, Math.max(3, barW * carga), barH, 2);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `800 ${8 * u + 2}px Rajdhani, Segoe UI, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`POTENCIA ${Math.round(carga * 100)}%`, cx, barY + barH + 9 * u + 2);
+
+      // Punto de mira aproximado en la pista contraria (siempre al fondo rival).
+      const halfX = match.config.mode === 'doubles' ? COURT.DOUBLES_HALF_X : COURT.SINGLES_HALF_X;
+      const targetX = limitar(ind.aimX, -1, 1) * (halfX - 0.35);
+      const fraccion = limitar(0.5 - ind.aimY * 0.5, 0, 1);
+      const profMax = ind.shot === 'drop' ? 3.6 : ind.shot === 'lob' ? COURT.HALF_Y - 1.2 : COURT.HALF_Y - 0.7;
+      const profundidad = 2.4 + fraccion * (profMax - 2.4);
+      const marca = this.proyectar(targetX, -profundidad, 0);
+      const rMarca = Math.max(5, 9 * u);
+      ctx.strokeStyle = colorGolpe;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(marca.x, marca.baseY, rMarca, rMarca * 0.48, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(marca.x - rMarca * 1.4, marca.baseY);
+      ctx.lineTo(marca.x + rMarca * 1.4, marca.baseY);
+      ctx.moveTo(marca.x, marca.baseY - rMarca * 0.75);
+      ctx.lineTo(marca.x, marca.baseY + rMarca * 0.75);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   private dibujarHud(
     ctx: CanvasRenderingContext2D,
