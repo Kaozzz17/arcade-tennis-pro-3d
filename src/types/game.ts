@@ -1,6 +1,20 @@
 export type SurfaceId = 'dura' | 'tierra' | 'hierba';
 
-export type DifficultyId = 'estandar' | 'pro' | 'leyenda';
+export type DifficultyId = 'novato' | 'estandar' | 'pro' | 'experto' | 'leyenda';
+
+/** Escenario visual de la pista (las superficies de juego siguen siendo 3). */
+export type EscenarioId = SurfaceId | 'hielo' | 'azotea' | 'playa' | 'nocturno';
+
+/** Clima y ambiente visual (no altera la física del partido). */
+export type ClimaId = 'despejado' | 'viento' | 'lluvia' | 'hojas' | 'atardecer';
+
+/** Mutadores opcionales de partido rápido. */
+export interface MutadoresPartido {
+  bolaGigante?: boolean;
+  gravedadLunar?: boolean;
+  dosBolas?: boolean;
+  portales?: boolean;
+}
 
 export type AIStyle = 'equilibrado' | 'pegador' | 'defensivo' | 'sacador' | 'jefe';
 
@@ -29,7 +43,14 @@ export type CameraMode = 'pro' | 'broadcast' | 'low';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
-export type MatchFormatId = 'rapido' | 'pro' | 'set' | 'partido' | 'cinco_sets';
+export type MatchFormatId =
+  | 'tiebreak7'
+  | 'muerte_subita'
+  | 'rapido'
+  | 'pro'
+  | 'set'
+  | 'partido'
+  | 'cinco_sets';
 
 export type MatchMode = 'singles' | 'doubles';
 
@@ -39,6 +60,7 @@ export type MatchContextType =
   | 'career'
   | 'historia'
   | 'exhibition'
+  | 'ranked'
   | 'drill'
   | 'multijugador';
 
@@ -80,7 +102,10 @@ export type ScreenId =
   | 'multijugador_host'
   | 'multijugador_unir'
   | 'multijugador_lobby'
-  | 'multijugador_desconectado';
+  | 'multijugador_desconectado'
+  | 'ranked'
+  | 'logros'
+  | 'album';
 
 export type DrillId = 'precision' | 'serve_target' | 'blocks' | 'reflex';
 
@@ -153,6 +178,10 @@ export interface MatchFormat {
   setsToWin: number;
   winByTwo: boolean;
   tiebreak: boolean;
+  /** Formato de solo tie-break (sin juegos previos). */
+  soloTiebreak?: boolean;
+  /** Muerte súbita: el primer punto decide el partido. */
+  muerteSubita?: boolean;
 }
 
 export interface PlayerPreset {
@@ -203,6 +232,11 @@ export interface MatchConfig {
   matchSeed?: number;
   /** Habilidades arcade (estilo Inazuma). Desactivadas por defecto en competitivo P2P. */
   tecnicasPermitidas?: boolean;
+  /** Escenario visual (hielo, azotea, playa, nocturno) y clima opcionales. */
+  escenario?: EscenarioId;
+  clima?: ClimaId;
+  /** Mutadores lúdicos de partido rápido. */
+  mutadores?: MutadoresPartido;
 }
 
 export interface BallState {

@@ -8,7 +8,13 @@ import {
 } from '../career/carrera';
 import {
   AI_STYLE_LABELS,
+  CLIMAS,
+  CLIMA_LABELS,
   COACHES,
+  DIFICULTADES,
+  DIFFICULTY_LABELS,
+  ESCENARIOS,
+  ESCENARIO_LABELS,
   HAIR_PALETTE,
   MATCH_FORMATS,
   MAX_UPGRADE_LEVEL,
@@ -27,9 +33,10 @@ import type {
   AIStyle,
   CameraMode,
   CareerSave,
+  ClimaId,
   CoachId,
   DifficultyId,
-  DrillId,
+  EscenarioId,
   EstadoRedP2P,
   GameSettings,
   GraphicsQuality,
@@ -43,7 +50,32 @@ import type {
   SurfaceId,
 } from '../types/game';
 import { etiquetaEstadoRed } from '../core/red';
-import { DRILL_CATALOG, loadDrillRecords } from './drills';
+import { crearTenistaFicticio, TOTAL_TENISTAS_FICTICIOS } from '../career/tenistas';
+import {
+  clasificacionRankedLocal,
+  divisionDeElo,
+  progresoDivision,
+  type EstadoRanked,
+} from '../core/ranked';
+import {
+  COSMETICOS_COLOR,
+  LOGROS,
+  fechaHoyClave,
+  logrosCompletados,
+  retoDiario,
+  type EstadoMeta,
+} from '../core/meta';
+import {
+  ETIQUETAS_ACCION,
+  type AccionTeclado,
+  type PreferenciasJuego,
+} from '../core/preferencias';
+import {
+  DRILL_CATALOG,
+  estrellasMinijuego,
+  loadMinigameRecords,
+  type MinijuegoId,
+} from './drills';
 
 export interface QuickDraft {
   opponentPresetId: string;
@@ -53,6 +85,10 @@ export interface QuickDraft {
   mode: MatchMode;
   /** Habilidades arcade (Espíritu y técnicas): opcionales en partido rápido. */
   tecnicas: boolean;
+  escenario: EscenarioId;
+  clima: ClimaId;
+  bolaGigante: boolean;
+  gravedadLunar: boolean;
 }
 
 export interface MultiplayerUIState {
@@ -82,6 +118,9 @@ export interface UIState {
   gamepadName: string;
   red: EstadoRedP2P;
   multijugador: MultiplayerUIState;
+  extras: PreferenciasJuego;
+  ranked: EstadoRanked;
+  meta: EstadoMeta;
 }
 
 export interface ScreenActions {
@@ -107,7 +146,12 @@ export interface ScreenActions {
   upgradeStat: (stat: StatKey) => void;
   buyOrEquipRacket: (id: RacketId) => void;
   hireCoach: (id: CoachId) => void;
-  launchDrill: (id: DrillId) => void;
+  launchDrill: (id: MinijuegoId) => void;
+  updateExtras: (patch: Partial<PreferenciasJuego>) => void;
+  setTecla: (accion: AccionTeclado, codigo: string | null) => void;
+  resetTeclas: () => void;
+  playRanked: () => void;
+  playDaily: () => void;
   inspectPlayer: (id: string) => void;
   setRankingSearch: (q: string) => void;
   setRankingStyleFilter: (f: AIStyle | 'all') => void;
@@ -287,6 +331,12 @@ export class ScreenManager {
       this.renderMultijugadorLobby(state, actions);
     } else if (s === 'multijugador_desconectado') {
       this.renderMultijugadorDesconectado(state, actions);
+    } else if (s === 'ranked') {
+      this.renderRanked(state, actions);
+    } else if (s === 'logros') {
+      this.renderLogros(state, actions);
+    } else if (s === 'album') {
+      this.renderAlbum(state, actions);
     }
   }
 
@@ -314,9 +364,12 @@ export class ScreenManager {
           </div>
           <div class="hero-footer-links">
             <button type="button" class="btn btn-sm" data-nav="ajustes">Ajustes</button>
-            <button type="button" class="btn btn-sm" data-nav="entrenar">Entrenamiento</button>
+            <button type="button" class="btn btn-sm" data-nav="entrenar">Minijuegos</button>
+            <button type="button" class="btn btn-sm" data-nav="ranked">Ranked</button>
+            <button type="button" class="btn btn-sm" data-nav="logros">Logros y reto diario</button>
+            <button type="button" class="btn btn-sm" data-nav="album">Álbum de rivales</button>
             ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="ranking">Ranking ATP</button>` : ''}
-            ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="crear_jugador">Nuevo Jugador</button>` : ''}
+            ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="crear_jugador">Nuevo jugador</button>` : ''}
           </div>
         </div>
       </div>
@@ -370,14 +423,12 @@ export class ScreenManager {
                   </div>
                 </div>
                 <div class="field">
-                  <label>Dificultad IA</label>
+                  <label>Nivel de la IA (5 dificultades)</label>
                   <div class="segmented">
-                    ${(['estandar', 'pro', 'leyenda'] as DifficultyId[])
-                      .map(
-                        (diff) =>
-                          `<button type="button" class="seg-btn ${d.difficulty === diff ? 'active' : ''}" data-diff="${diff}">${diff.toUpperCase()}</button>`,
-                      )
-                      .join('')}
+                    ${DIFICULTADES.map(
+                      (diff) =>
+                        `<button type="button" class="seg-btn ${d.difficulty === diff ? 'active' : ''}" data-diff="${diff}">${DIFFICULTY_LABELS[diff]}</button>`,
+                    ).join('')}
                   </div>
                 </div>
                 <div class="field">
@@ -404,7 +455,34 @@ export class ScreenManager {
                     <button type="button" class="seg-btn ${d.tecnicas ? 'active' : ''}" data-tecnicas="on">Activadas</button>
                     <button type="button" class="seg-btn ${!d.tecnicas ? 'active' : ''}" data-tecnicas="off">Desactivadas</button>
                   </div>
-                  <div class="inline-note">Opcionales en partido rápido y carrera. Desactivadas siempre en competitivo P2P.</div>
+                  <div class="inline-note">Opcionales en partido rápido y carrera. Desactivadas siempre en competitivo P2P y ranked.</div>
+                </div>
+                <div class="field">
+                  <label>Escenario visual</label>
+                  <select class="select" data-ref="escenarioSel">
+                    ${ESCENARIOS.map(
+                      (esc) =>
+                        `<option value="${esc}" ${d.escenario === esc ? 'selected' : ''}>${ESCENARIO_LABELS[esc]}</option>`,
+                    ).join('')}
+                  </select>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>Clima</label>
+                    <select class="select" data-ref="climaSel">
+                      ${CLIMAS.map(
+                        (cl) =>
+                          `<option value="${cl}" ${d.clima === cl ? 'selected' : ''}>${CLIMA_LABELS[cl]}</option>`,
+                      ).join('')}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Mutadores</label>
+                    <div class="segmented">
+                      <button type="button" class="seg-btn ${d.bolaGigante ? 'active' : ''}" data-mut="bolaGigante">Bola gigante</button>
+                      <button type="button" class="seg-btn ${d.gravedadLunar ? 'active' : ''}" data-mut="gravedadLunar">Gravedad lunar</button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -456,6 +534,18 @@ export class ScreenManager {
       el.addEventListener('click', () =>
         actions.updateQuickDraft({ tecnicas: (el as HTMLElement).dataset.tecnicas === 'on' }),
       );
+    });
+    this.root.querySelector('[data-ref="escenarioSel"]')?.addEventListener('change', (e) => {
+      actions.updateQuickDraft({ escenario: (e.target as HTMLSelectElement).value as EscenarioId });
+    });
+    this.root.querySelector('[data-ref="climaSel"]')?.addEventListener('change', (e) => {
+      actions.updateQuickDraft({ clima: (e.target as HTMLSelectElement).value as ClimaId });
+    });
+    this.root.querySelectorAll('[data-mut]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const clave = (el as HTMLElement).dataset.mut as 'bolaGigante' | 'gravedadLunar';
+        actions.updateQuickDraft({ [clave]: !d[clave] } as Partial<QuickDraft>);
+      });
     });
     this.root.querySelector('[data-action="playQuick"]')?.addEventListener('click', () => {
       actions.startQuickMatch();
@@ -913,23 +1003,29 @@ export class ScreenManager {
   }
 
   private renderEntrenar(state: UIState, actions: ScreenActions): void {
-    const records = loadDrillRecords();
-    const careerRecords = state.career?.drillRecords;
-
+    const records = loadMinigameRecords();
+    const careerRecords = state.career?.drillRecords as Record<string, number> | undefined;
+    const totalEstrellas = DRILL_CATALOG.reduce(
+      (acc, d) => acc + estrellasMinijuego(d.id, Math.max(records[d.id] ?? 0, careerRecords?.[d.id] ?? 0)),
+      0,
+    );
     this.root.innerHTML = `
       <div class="menu-backdrop">
-        <div class="screen-panel medium">
+        <div class="screen-panel">
           <div class="screen-header">
             <div class="screen-title-group">
-              <div class="screen-eyebrow">Inspirado en Virtua Tennis</div>
+              <div class="screen-eyebrow">13 minijuegos · récords y 3 estrellas · ${totalEstrellas}/${DRILL_CATALOG.length * 3} ★</div>
               <h2 class="screen-title">Minijuegos World Tour</h2>
             </div>
             <button type="button" class="btn btn-sm" data-nav="${state.career ? 'carrera' : 'principal'}">Volver</button>
           </div>
           <div class="screen-body">
+            <div class="inline-note">Cada minijuego entrena un atributo distinto (+PRE, +SAQ, +POT, +VEL o +RES). Supera tus marcas para ganar dinero y mejorar tu entrenamiento en la carrera.</div>
             <div class="grid-2">
               ${DRILL_CATALOG.map((d) => {
-                const best = Math.max(records[d.id], careerRecords?.[d.id] ?? 0);
+                const best = Math.max(records[d.id] ?? 0, careerRecords?.[d.id] ?? 0);
+                const estrellas = estrellasMinijuego(d.id, best);
+                const estrellasTxt = '★'.repeat(estrellas) + '☆'.repeat(3 - estrellas);
                 return `
                   <div class="card clickable" data-drill="${d.id}">
                     <div class="card-title">
@@ -937,8 +1033,8 @@ export class ScreenManager {
                       <span class="chip lime">${d.bonusLabel}</span>
                     </div>
                     <div class="card-sub">${d.subtitle}</div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
-                      <span class="chip gold">Récord: ${best}</span>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;flex-wrap:wrap;">
+                      <span class="chip gold">Récord: ${best} · <span style="color:#fde047">${estrellasTxt}</span></span>
                       <button type="button" class="btn btn-primary btn-sm">Jugar (${d.durationSec}s)</button>
                     </div>
                   </div>
@@ -952,7 +1048,7 @@ export class ScreenManager {
     this.bindNav(actions);
     this.root.querySelectorAll('[data-drill]').forEach((el) => {
       el.addEventListener('click', () => {
-        actions.launchDrill((el as HTMLElement).dataset.drill as DrillId);
+        actions.launchDrill((el as HTMLElement).dataset.drill as MinijuegoId);
       });
     });
   }
@@ -1214,6 +1310,7 @@ export class ScreenManager {
                 </div>
                 ${renderStatBars(effStats)}
                 <div class="card-sub">Superficie favorita: <strong>${SURFACES[entry.favSurface].name}</strong></div>
+                ${entry.id.startsWith('npc_') ? `<div class="card-sub">Personalidad: <strong>${crearTenistaFicticio(Number(entry.id.replace('npc_', '')) - 1).personalidad}</strong></div>` : ''}
                 <div class="card-sub">Lado débil: <strong>${entry.weakSide === 'backhand' ? 'Revés' : 'Derecha'}</strong></div>
                 <div class="card-sub">% 1º saque: <strong>${entry.firstServePct}%</strong></div>
                 ${
@@ -1300,6 +1397,13 @@ export class ScreenManager {
 
   private renderAjustes(state: UIState, actions: ScreenActions): void {
     const st = state.settings;
+    const ex = state.extras;
+    let capturando: AccionTeclado | null = null;
+    const completados = logrosCompletados(state.meta).size;
+    const cosmeticos = COSMETICOS_COLOR.map(
+      (c) =>
+        `<button type="button" class="swatch-btn ${ex.raquetaColor === c.hex ? 'active' : ''}" style="background:${c.hex}" title="${c.nombre}" data-cosmetico="${c.hex}" ${completados < c.logrosRequeridos ? 'disabled' : ''}></button>`,
+    ).join('');
     this.root.innerHTML = `
       <div class="menu-backdrop">
         <div class="screen-panel medium">
@@ -1312,20 +1416,22 @@ export class ScreenManager {
           </div>
           <div class="screen-body">
             <div class="card">
-              <div class="card-title">Audio Web Audio API (Buses independientes)</div>
+              <div class="card-title">Audio (Web Audio procedural + chiptune)</div>
               <div class="range-row"><span>Volumen Master</span><input type="range" min="0" max="1" step="0.05" value="${st.masterVol}" data-set="masterVol" /><span>${Math.round(st.masterVol * 100)}%</span></div>
               <div class="range-row"><span>Efectos (SFX)</span><input type="range" min="0" max="1" step="0.05" value="${st.sfxVol}" data-set="sfxVol" /><span>${Math.round(st.sfxVol * 100)}%</span></div>
               <div class="range-row"><span>Estadio / Público</span><input type="range" min="0" max="1" step="0.05" value="${st.crowdVol}" data-set="crowdVol" /><span>${Math.round(st.crowdVol * 100)}%</span></div>
               <div class="range-row"><span>Interfaz (UI)</span><input type="range" min="0" max="1" step="0.05" value="${st.uiVol}" data-set="uiVol" /><span>${Math.round(st.uiVol * 100)}%</span></div>
+              <div class="range-row"><span>Música chiptune</span><input type="range" min="0" max="1" step="0.05" value="${ex.musicaVol}" data-set="musicaVol" /><span>${Math.round(ex.musicaVol * 100)}%</span></div>
+              <div class="inline-note">La música original se genera en tiempo real con Web Audio: menús, partido, puntos decisivos e historia.</div>
             </div>
 
             <div class="card">
-              <div class="card-title">Gráficos Three.js &amp; Cámara</div>
+              <div class="card-title">Imagen, accesibilidad y cámara</div>
               <div class="field">
-                <label>Calidad gráfica / Bloom post-procesado</label>
+                <label>Calidad de la demo de fondo</label>
                 <div class="segmented">
                   ${(['low', 'medium', 'high'] as GraphicsQuality[])
-                    .map((q) => `<button type="button" class="seg-btn ${st.quality === q ? 'active' : ''}" data-qual="${q}">${q === 'low' ? 'Bajo' : q === 'medium' ? 'Medio' : 'Alto (Bloom)'}</button>`)
+                    .map((q) => `<button type="button" class="seg-btn ${st.quality === q ? 'active' : ''}" data-qual="${q}">${q === 'low' ? 'Bajo' : q === 'medium' ? 'Medio' : 'Alto'}</button>`)
                     .join('')}
                 </div>
               </div>
@@ -1335,20 +1441,55 @@ export class ScreenManager {
                   ${(['pro', 'broadcast', 'low'] as CameraMode[])
                     .map(
                       (cam) =>
-                        `<button type="button" class="seg-btn ${st.camera === cam ? 'active' : ''}" data-cam="${cam}">${cam === 'pro' ? 'Broadcast' : cam === 'broadcast' ? 'Alta' : 'Dinámica'}</button>`,
+                        `<button type="button" class="seg-btn ${st.camera === cam ? 'active' : ''}" data-cam="${cam}">${cam === 'pro' ? 'Pro' : cam === 'broadcast' ? 'Alta' : 'Baja'}</button>`,
                     )
                     .join('')}
                 </div>
               </div>
               <div class="field">
-                <label>Gamepad API</label>
-                <div style="display:flex;gap:10px;align-items:center;">
-                  <button type="button" class="seg-btn ${st.gamepadEnabled ? 'active' : ''}" data-toggle="gamepad">
-                    ${st.gamepadEnabled ? 'Habilitado' : 'Deshabilitado'}
-                  </button>
-                  <span class="card-sub">${state.gamepadName ? `Conectado: ${state.gamepadName}` : 'Sin mando detectado'}</span>
+                <label>Accesibilidad y ayudas</label>
+                <div class="segmented" style="flex-wrap:wrap;">
+                  <button type="button" class="seg-btn ${ex.crt ? 'active' : ''}" data-extra="crt">Filtro CRT: ${ex.crt ? 'S?' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.textoGrande ? 'active' : ''}" data-extra="textoGrande">Textos grandes: ${ex.textoGrande ? 'S?' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.daltonico ? 'active' : ''}" data-extra="daltonico">Modo daltónico: ${ex.daltonico ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.sinTemblor ? 'active' : ''}" data-extra="sinTemblor">Quitar temblor: ${ex.sinTemblor ? 'S?' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.sinDestellos ? 'active' : ''}" data-extra="sinDestellos">Quitar destellos: ${ex.sinDestellos ? 'S?' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.ayudas ? 'active' : ''}" data-extra="ayudas">Marcador de bote: ${ex.ayudas ? 'S?' : 'No'}</button>
+                  <button type="button" class="seg-btn ${ex.tactil ? 'active' : ''}" data-extra="tactil">Controles táctiles: ${ex.tactil ? 'Sí' : 'No'}</button>
+                  <button type="button" class="seg-btn ${st.gamepadEnabled ? 'active' : ''}" data-toggle="gamepad">Mando: ${st.gamepadEnabled ? 'Sí' : 'No'}</button>
                 </div>
+                <div class="inline-note">${state.gamepadName ? `Mando conectado: ${state.gamepadName}` : 'Sin mando detectado. Pulsa un botón del mando para activarlo.'}</div>
               </div>
+              <div class="field">
+                <label>Cosméticos de raqueta y cinta (desbloqueados con logros: ${completados}/${LOGROS.length})</label>
+                <div class="swatch-row">${cosmeticos}</div>
+                <button type="button" class="btn btn-sm" data-color="ambos">Cambiar al siguiente color desbloqueado</button>
+                <div class="card-sub">Raqueta: <strong style="color:${ex.raquetaColor}">${ex.raquetaColor}</strong> · Cinta: <strong style="color:${ex.cintaColor}">${ex.cintaColor}</strong></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">Controles reasignables (teclado)</div>
+              <div class="data-table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>Acción</th><th>Tecla actual</th><th></th></tr></thead>
+                  <tbody>
+                    ${(Object.keys(ETIQUETAS_ACCION) as AccionTeclado[])
+                      .map(
+                        (acc) => `
+                          <tr>
+                            <td>${ETIQUETAS_ACCION[acc]}</td>
+                            <td><strong data-keylabel="${acc}">${ex.teclas[acc].replace('Key', '').replace('Digit', '')}</strong></td>
+                            <td><button type="button" class="btn btn-sm" data-key="${acc}">Reasignar</button></td>
+                          </tr>
+                        `,
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+              <div class="card-sub" data-ref="keyStatus">Haz clic en «Reasignar» y pulsa la nueva tecla. Las flechas siempre funcionan como alternativa para moverse.</div>
+              <button type="button" class="btn btn-sm" data-action="resetKeys">Restaurar teclas por defecto</button>
             </div>
           </div>
         </div>
@@ -1357,8 +1498,9 @@ export class ScreenManager {
     this.bindNav(actions);
     this.root.querySelectorAll('[data-set]').forEach((el) => {
       el.addEventListener('input', (e) => {
-        const key = (el as HTMLElement).dataset.set as 'masterVol' | 'sfxVol' | 'crowdVol' | 'uiVol';
-        actions.updateSettings({ [key]: Number((e.target as HTMLInputElement).value) });
+        const key = (el as HTMLElement).dataset.set as 'masterVol' | 'sfxVol' | 'crowdVol' | 'uiVol' | 'musicaVol';
+        if (key === 'musicaVol') actions.updateExtras({ musicaVol: Number((e.target as HTMLInputElement).value) });
+        else actions.updateSettings({ [key]: Number((e.target as HTMLInputElement).value) });
       });
     });
     this.root.querySelectorAll('[data-qual]').forEach((el) => {
@@ -1371,9 +1513,60 @@ export class ScreenManager {
         actions.updateSettings({ camera: (el as HTMLElement).dataset.cam as CameraMode }),
       );
     });
+    this.root.querySelectorAll('[data-extra]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const key = (el as HTMLElement).dataset.extra as 'crt' | 'textoGrande' | 'daltonico' | 'sinTemblor' | 'sinDestellos' | 'ayudas' | 'tactil';
+        actions.updateExtras({ [key]: !ex[key] });
+      });
+    });
     this.root.querySelector('[data-toggle="gamepad"]')?.addEventListener('click', () => {
       actions.updateSettings({ gamepadEnabled: !state.settings.gamepadEnabled });
     });
+    this.root.querySelectorAll('[data-cosmetico]').forEach((el) => {
+      el.addEventListener('click', () => {
+        capturando = null;
+        // El color elegido se aplica a raqueta y cinta a la vez para que el cambio se vea al instante.
+        actions.updateExtras({
+          raquetaColor: (el as HTMLElement).dataset.cosmetico!,
+          cintaColor: (el as HTMLElement).dataset.cosmetico!,
+        });
+      });
+    });
+    this.root.querySelectorAll('[data-color]').forEach((el) => {
+      el.addEventListener('click', () => {
+        // Botones informativos: ciclan el cosmético activo entre los desbloqueados.
+        const disponibles = COSMETICOS_COLOR.filter((c) => c.logrosRequeridos <= completados).map((c) => c.hex);
+        const actual = ex.raquetaColor;
+        const idx = (disponibles.indexOf(actual) + 1) % Math.max(1, disponibles.length);
+        const nuevo = disponibles[idx] ?? actual;
+        actions.updateExtras({ raquetaColor: nuevo, cintaColor: nuevo });
+      });
+    });
+    this.root.querySelectorAll('[data-key]').forEach((el) => {
+      el.addEventListener('click', () => {
+        capturando = (el as HTMLElement).dataset.key as AccionTeclado;
+        const status = this.root.querySelector('[data-ref="keyStatus"]');
+        if (status) status.textContent = `Pulsa una tecla para «${ETIQUETAS_ACCION[capturando]}»… (ESC cancela)`;
+      });
+    });
+    this.root.querySelector('[data-action="resetKeys"]')?.addEventListener('click', () => {
+      capturando = null;
+      actions.resetTeclas();
+    });
+    const alCapturar = (e: KeyboardEvent): void => {
+      if (!capturando) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const accion = capturando;
+      capturando = null;
+      window.removeEventListener('keydown', alCapturar, true);
+      if (e.code === 'Escape') {
+        actions.updateExtras({});
+        return;
+      }
+      actions.setTecla(accion, e.code);
+    };
+    window.addEventListener('keydown', alCapturar, true);
   }
 
   private renderComoJugar(actions: ScreenActions): void {
@@ -1876,6 +2069,210 @@ export class ScreenManager {
 
     this.root.querySelector('[data-action="mpMenu"]')?.addEventListener('click', actions.volverAlMenuDesdeMp);
     this.root.querySelector('[data-action="mpHub"]')?.addEventListener('click', actions.irAlHubMp);
+  }
+
+  private renderRanked(state: UIState, actions: ScreenActions): void {
+    const r = state.ranked;
+    const div = divisionDeElo(r.elo);
+    const prog = progresoDivision(r.elo);
+    const clasificacion = clasificacionRankedLocal(r);
+    const total = r.victorias + r.derrotas;
+    const winrate = total > 0 ? Math.round((r.victorias / total) * 100) : 0;
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Temporada ${r.temporada} · Ranked local ELO</div>
+              <h2 class="screen-title">Ranked</h2>
+            </div>
+            <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
+          </div>
+          <div class="screen-body">
+            <div class="ranked-hero">
+              <div class="card active">
+                <div class="card-title">
+                  <span>División actual</span>
+                  <span class="chip cyan">${r.elo} ELO</span>
+                </div>
+                <div class="ranked-division" style="color:${div.color}">${div.nombre.toUpperCase()}</div>
+                <div class="card-sub">Pico de temporada: ${r.eloPico} ELO · Inicio: ${r.eloInicioTemporada} ELO</div>
+                <div class="ranked-barra" style="margin:10px 0;"><div style="width:${Math.round(prog.progreso * 100)}%"></div></div>
+                <div class="card-sub">${prog.siguiente ? `Faltan ${Math.max(0, prog.siguiente.minElo - r.elo)} ELO para ${prog.siguiente.nombre}` : '¡Has alcanzado la división máxima!'}</div>
+                <div class="grid-3" style="margin-top:10px;">
+                  <div class="kpi-box"><div class="kpi-label">Victorias</div><div class="kpi-val lime">${r.victorias}</div></div>
+                  <div class="kpi-box"><div class="kpi-label">Derrotas</div><div class="kpi-val">${r.derrotas}</div></div>
+                  <div class="kpi-box"><div class="kpi-label">% Victorias</div><div class="kpi-val cyan">${winrate}%</div></div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-title">Partida ranked</div>
+                <div class="card-sub">Estadísticas igualadas para ambos jugadores, sin técnicas arcade y con ELO en juego. Un rival de tu nivel aparece emparejado al instante.</div>
+                <div class="inline-note">Racha actual: <strong>${r.racha > 0 ? '+' + r.racha : r.racha}</strong> · K = ${total < 10 ? 40 : 32} (provisional durante las 10 primeras partidas).</div>
+                <button type="button" class="btn btn-primary btn-lg" data-action="playRanked" style="width:100%;margin-top:10px;">Jugar partida ranked</button>
+                <div class="card-sub" style="margin-top:8px;">La clasificación global en línea requiere Supabase/Firebase; consulta <strong>docs/RANKED_ONLINE.md</strong>. Este ranked local funciona sin conexión y guarda tu progreso.</div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">Clasificación de tu división</div>
+                <div class="data-table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>#</th><th>Jugador</th><th>División</th><th>ELO</th></tr></thead>
+                    <tbody>
+                      ${clasificacion.slice(0, 12).map((f) => `
+                        <tr class="${f.esJugador ? 'is-player' : ''}">
+                          <td>${f.pos}</td>
+                          <td><strong>${f.nombre}</strong></td>
+                          <td>${f.division}</td>
+                          <td><strong>${f.elo}</strong></td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-title">Historial reciente</div>
+                ${r.historial.length === 0
+                  ? '<div class="card-sub">Aún no has jugado partidas ranked. ¡Rompe el hielo!</div>'
+                  : `<div class="data-table-wrap"><table class="data-table">
+                      <thead><tr><th>Rival</th><th>Resultado</th><th>ELO</th></tr></thead>
+                      <tbody>
+                        ${r.historial.slice(0, 10).map((h) => `
+                          <tr>
+                            <td>${escaparHtml(h.rival)}</td>
+                            <td><span class="chip ${h.ganada ? 'ok' : 'danger'}">${h.ganada ? 'V' : 'D'} · ${escaparHtml(h.marcador)}</span></td>
+                            <td style="color:${h.deltaElo >= 0 ? 'var(--ok)' : 'var(--danger)'}"><strong>${h.deltaElo >= 0 ? '+' : ''}${h.deltaElo}</strong></td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table></div>`}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    this.bindNav(actions);
+    this.root.querySelector('[data-action="playRanked"]')?.addEventListener('click', actions.playRanked);
+  }
+
+  private renderLogros(state: UIState, actions: ScreenActions): void {
+    const meta = state.meta;
+    const completados = logrosCompletados(meta);
+    const reto = retoDiario();
+    const retoHoy = reto.fecha === fechaHoyClave();
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Progreso, reto diario y estadísticas</div>
+              <h2 class="screen-title">Logros y reto diario</h2>
+            </div>
+            <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
+          </div>
+          <div class="screen-body">
+            <div class="daily-card">
+              <div class="card-title" style="margin-bottom:4px;">
+                <span>${reto.titulo}</span>
+                <span class="chip ${reto.completado ? 'ok' : 'gold'}">${reto.completado ? 'COMPLETADO' : 'PENDIENTE'}</span>
+              </div>
+              <div class="card-sub" style="color:#fef3c7;">${reto.descripcion}</div>
+              <div class="card-sub" style="color:#fde68a;">Semilla diaria: mismo reto para todo el mundo durante el día. Ganar lo marca como completado.</div>
+              <button type="button" class="btn btn-gold btn-lg" data-action="playDaily" style="margin-top:10px;">${reto.completado ? 'Repetir reto de hoy' : 'Jugar reto de hoy'}</button>
+            </div>
+
+            <div class="grid-4">
+              <div class="kpi-box"><div class="kpi-label">Partidos</div><div class="kpi-val">${meta.partidos}</div></div>
+              <div class="kpi-box"><div class="kpi-label">Victorias</div><div class="kpi-val lime">${meta.victorias}</div></div>
+              <div class="kpi-box"><div class="kpi-label">Aces</div><div class="kpi-val gold">${meta.aces}</div></div>
+              <div class="kpi-box"><div class="kpi-label">Golpes perfectos</div><div class="kpi-val cyan">${meta.golpesPerfectos}</div></div>
+            </div>
+            <div class="grid-4">
+              <div class="kpi-box"><div class="kpi-label">Técnicas</div><div class="kpi-val">${meta.tecnicas}</div></div>
+              <div class="kpi-box"><div class="kpi-label">Minijuegos</div><div class="kpi-val">${meta.minijuegos}</div></div>
+              <div class="kpi-box"><div class="kpi-label">Ranked ganadas</div><div class="kpi-val lime">${meta.rankedVictorias}</div></div>
+              <div class="kpi-box"><div class="kpi-label">Rivales descubiertos</div><div class="kpi-val cyan">${Object.keys(meta.album).length}</div></div>
+            </div>
+
+            <div class="card-title" style="margin-top:6px;">Logros (${completados.size}/${LOGROS.length})</div>
+            ${LOGROS.map((l) => {
+              const valor = Math.min(l.objetivo, l.valor(meta));
+              const hecho = completados.has(l.id);
+              const pct = Math.round((valor / l.objetivo) * 100);
+              return `
+                <div class="logro-card ${hecho ? 'completo' : ''}">
+                  <div class="logro-icono">${hecho ? '★' : '·'}</div>
+                  <div>
+                    <strong>${l.nombre}</strong>
+                    <div class="card-sub">${l.descripcion} · Recompensa: ${l.recompensa}</div>
+                    <div class="stat-bar-track" style="height:8px;margin-top:4px;"><div class="stat-bar-fill" style="width:${pct}%;height:100%;background:${hecho ? 'var(--gold)' : 'var(--cyan)'};"></div></div>
+                  </div>
+                  <div class="chip ${hecho ? 'gold' : ''}">${valor}/${l.objetivo}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    this.bindNav(actions);
+    this.root.querySelector('[data-action="playDaily"]')?.addEventListener('click', actions.playDaily);
+    void retoHoy;
+  }
+
+  private renderAlbum(state: UIState, actions: ScreenActions): void {
+    const meta = state.meta;
+    const carrera = state.career;
+    const entradas = [] as Array<{ id: string; nombre: string; pais: string; estilo: string; personalidad: string; descubierto: boolean }>;
+    for (let i = 1; i <= TOTAL_TENISTAS_FICTICIOS - 1 && i <= 249; i += 1) {
+      const p = crearTenistaFicticio(i - 1);
+      const id = `npc_${i}`;
+      const enCarrera = Boolean(carrera?.h2h[id]);
+      const descubierto = Boolean(meta.album[id]) || enCarrera;
+      entradas.push({
+        id,
+        nombre: p.nombre,
+        pais: p.pais,
+        estilo: AI_STYLE_LABELS[p.estilo] ?? p.estilo,
+        personalidad: p.personalidad,
+        descubierto,
+      });
+    }
+    const descubiertos = entradas.filter((e) => e.descubierto).length;
+    this.root.innerHTML = `
+      <div class="menu-backdrop">
+        <div class="screen-panel">
+          <div class="screen-header">
+            <div class="screen-title-group">
+              <div class="screen-eyebrow">Cantera ficticia · ${descubiertos}/${entradas.length} descubiertos</div>
+              <h2 class="screen-title">Álbum de rivales</h2>
+            </div>
+            <button type="button" class="btn btn-sm" data-nav="principal">Volver</button>
+          </div>
+          <div class="screen-body">
+            <div class="inline-note">Cada rival al que te enfrentas en partido rápido, carrera, historia o ranked queda registrado aquí con su país, estilo y personalidad. Los que aún no conoces aparecen como «???».</div>
+            <div class="album-grid">
+              ${entradas.map((e) => `
+                <div class="album-card ${e.descubierto ? 'descubierto' : ''}">
+                  <div class="card-title" style="font-size:0.86rem;margin-bottom:2px;">
+                    <span>${e.descubierto ? escaparHtml(e.nombre) : '???'}</span>
+                    <span class="chip">#${e.id.replace('npc_', '')}</span>
+                  </div>
+                  ${e.descubierto
+                    ? `<div class="card-sub">${e.pais} ? ${e.estilo}</div><div class="card-sub">Personalidad: ${e.personalidad}</div>`
+                    : '<div class="card-sub">Enfréntate a este tenista para descubrirlo.</div>'}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    this.bindNav(actions);
   }
 
   private bindNav(actions: ScreenActions): void {

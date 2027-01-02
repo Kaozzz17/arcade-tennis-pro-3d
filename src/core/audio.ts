@@ -14,14 +14,56 @@ export interface AudioBackendAdapter {
   setVolumes(master: number, sfx: number, crowd: number, ui: number, muted: boolean): void;
 }
 
+export type EscenaMusica = 'menu' | 'partido' | 'decisivo' | 'historia';
+
+/** Patrón de 16 pasos (nota MIDI, 0 = silencio) y bajo por compás. */
+const PATRONES_MUSICA: Record<
+  EscenaMusica,
+  { melodia: readonly number[]; bajo: readonly number[]; intervaloMs: number; onda: OscillatorType }
+> = {
+  menu: {
+    melodia: [76, 0, 79, 0, 83, 0, 79, 0, 74, 0, 78, 0, 81, 0, 78, 0],
+    bajo: [52, 0, 0, 0, 57, 0, 0, 0, 50, 0, 0, 0, 55, 0, 0, 0],
+    intervaloMs: 165,
+    onda: 'triangle',
+  },
+  partido: {
+    melodia: [69, 72, 76, 72, 74, 76, 79, 76, 67, 71, 74, 71, 72, 74, 76, 74],
+    bajo: [45, 0, 45, 0, 50, 0, 50, 0, 43, 0, 43, 0, 48, 0, 48, 0],
+    intervaloMs: 125,
+    onda: 'square',
+  },
+  decisivo: {
+    melodia: [81, 81, 84, 81, 83, 81, 79, 81, 80, 80, 83, 80, 84, 86, 88, 86],
+    bajo: [57, 57, 0, 57, 55, 55, 0, 55, 53, 53, 0, 53, 55, 55, 57, 57],
+    intervaloMs: 105,
+    onda: 'square',
+  },
+  historia: {
+    melodia: [74, 0, 77, 76, 74, 0, 69, 0, 72, 0, 76, 74, 72, 0, 67, 0],
+    bajo: [50, 0, 0, 0, 0, 0, 45, 0, 48, 0, 0, 0, 0, 0, 43, 0],
+    intervaloMs: 185,
+    onda: 'triangle',
+  },
+};
+
+function frecuenciaMidi(nota: number): number {
+  return 440 * Math.pow(2, (nota - 69) / 12);
+}
+
 export class ProceduralAudioEngine implements AudioBackendAdapter {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private crowdGain: GainNode | null = null;
   private uiGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private externalAdapter: AudioBackendAdapter | null = null;
+  private menuTimer: ReturnType<typeof setInterval> | null = null;
+  private menuEscena: EscenaMusica | null = null;
+  private menuPaso = 0;
+  private musicVol = 0.35;
 
   private masterVol = 0.72;
   private sfxVol = 0.85;
@@ -46,10 +88,12 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
       this.sfxGain = this.ctx.createGain();
       this.crowdGain = this.ctx.createGain();
       this.uiGain = this.ctx.createGain();
+      this.musicGain = this.ctx.createGain();
 
       this.sfxGain.connect(this.masterGain);
       this.crowdGain.connect(this.masterGain);
       this.uiGain.connect(this.masterGain);
+      this.musicGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
       const sampleRate = this.ctx.sampleRate;
@@ -64,6 +108,90 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => undefined);
+    }
+    if (this.menuEscena && this.menuTimer === null) this.iniciarSecuenciador();
+  }
+
+  /** Volumen independiente de la música chiptune (0..1). */
+  setMusicVolume(vol: number): void {
+    this.musicVol = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.35));
+    this.applyVolumes();
+  }
+
+  /** Cambia la pista chiptune procedural según el contexto (menú, partido, decisivo, historia). */
+  startMusic(escena: EscenaMusica): void {
+    if (this.menuEscena === escena && this.menuTimer !== null) return;
+    this.menuEscena = escena;
+    this.menuPaso = 0;
+    if (this.menuTimer !== null) {
+      clearInterval(this.menuTimer);
+      this.menuTimer = null;
+    }
+    if (this.ctx) this.iniciarSecuenciador();
+  }
+
+  stopMusic(): void {
+    this.menuEscena = null;
+    if (this.menuTimer !== null) {
+      clearInterval(this.menuTimer);
+      this.menuTimer = null;
+    }
+  }
+
+  private iniciarSecuenciador(): void {
+    if (!this.menuEscena || !this.ctx || this.menuTimer !== null) return;
+    const patron = PATRONES_MUSICA[this.menuEscena];
+    this.menuTimer = setInterval(() => this.tocarPasoMusical(), patron.intervaloMs);
+    this.tocarPasoMusical();
+  }
+
+  private tocarPasoMusical(): void {
+    if (!this.ctx || !this.musicGain || !this.menuEscena || this.muted) return;
+    const patron = PATRONES_MUSICA[this.menuEscena];
+    const paso = this.menuPaso % 16;
+    this.menuPaso += 1;
+    const ahora = this.ctx.currentTime + 0.02;
+    const nota = patron.melodia[paso] ?? 0;
+    if (nota > 0) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = patron.onda;
+      osc.frequency.setValueAtTime(frecuenciaMidi(nota), ahora);
+      g.gain.setValueAtTime(0.001, ahora);
+      g.gain.linearRampToValueAtTime(0.085, ahora + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, ahora + 0.16);
+      osc.connect(g);
+      g.connect(this.musicGain);
+      osc.start(ahora);
+      osc.stop(ahora + 0.18);
+    }
+    const bajo = patron.bajo[paso] ?? 0;
+    if (bajo > 0) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(frecuenciaMidi(bajo), ahora);
+      g.gain.setValueAtTime(0.001, ahora);
+      g.gain.linearRampToValueAtTime(0.11, ahora + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, ahora + 0.22);
+      osc.connect(g);
+      g.connect(this.musicGain);
+      osc.start(ahora);
+      osc.stop(ahora + 0.24);
+    }
+    // Percusión chip muy suave en los tiempos fuertes.
+    if (this.menuEscena !== 'menu' && this.menuEscena !== 'historia' && paso % 4 === 0) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(paso % 8 === 0 ? 120 : 72, ahora);
+      osc.frequency.exponentialRampToValueAtTime(42, ahora + 0.08);
+      g.gain.setValueAtTime(0.12, ahora);
+      g.gain.exponentialRampToValueAtTime(0.001, ahora + 0.09);
+      osc.connect(g);
+      g.connect(this.musicGain);
+      osc.start(ahora);
+      osc.stop(ahora + 0.1);
     }
   }
 
@@ -90,6 +218,7 @@ export class ProceduralAudioEngine implements AudioBackendAdapter {
     this.sfxGain.gain.setTargetAtTime(this.sfxVol, now, 0.02);
     this.crowdGain.gain.setTargetAtTime(this.crowdVol, now, 0.02);
     this.uiGain.gain.setTargetAtTime(this.uiVol, now, 0.02);
+    this.musicGain?.gain.setTargetAtTime(this.musicVol * 0.55, now, 0.04);
   }
 
   playHit(shot: ShotType, quality: TimingQuality, power = 0.8): void {

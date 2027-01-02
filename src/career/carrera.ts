@@ -12,6 +12,7 @@ import {
   TIER_RULES,
   TOTAL_WEEKS,
 } from '../core/constants';
+import { crearTenistaFicticio } from './tenistas';
 import type {
   ActiveTournament,
   ActorConfig,
@@ -22,6 +23,9 @@ import type {
   CoachId,
   DifficultyId,
   DrillId,
+  EscenarioId,
+  ClimaId,
+  MutadoresPartido,
   MatchConfig,
   MatchFormatId,
   MatchMode,
@@ -44,152 +48,6 @@ import {
   sanitizeUpgradeLevels,
 } from './schemas';
 
-const FIRST_NAMES = [
-  'Lucas',
-  'Mateo',
-  'Diego',
-  'Carlos',
-  'Pablo',
-  'Iker',
-  'Nicolás',
-  'Bruno',
-  'Adrián',
-  'Gael',
-  'Tomás',
-  'Enzo',
-  'Leo',
-  'Martín',
-  'David',
-  'Javier',
-  'Samuel',
-  'Daniel',
-  'Raúl',
-  'Óscar',
-  'Alex',
-  'Marco',
-  'Hugo',
-  'Álvaro',
-  'Stefan',
-  'Lukas',
-  'Jannik',
-  'Henri',
-  'Felix',
-  'Casper',
-];
-
-const LAST_NAMES = [
-  'García',
-  'Martínez',
-  'López',
-  'Sánchez',
-  'Ruiz',
-  'Navarro',
-  'Torres',
-  'Molina',
-  'Vega',
-  'Ferrer',
-  'Soler',
-  'Ramos',
-  'Gil',
-  'Serrano',
-  'Blanco',
-  'Ortega',
-  'Castro',
-  'Rubio',
-  'Delgado',
-  'Vargas',
-  'Silva',
-  'Moreno',
-  'Santos',
-  'Costa',
-  'Rossi',
-  'Bauer',
-  'Muller',
-  'Novak',
-  'Kovacs',
-  'Laurent',
-];
-
-const COUNTRIES = ['ESP', 'ARG', 'FRA', 'ITA', 'GER', 'USA', 'BRA', 'GBR', 'MEX', 'CHI', 'AUS', 'JPN'];
-const SHIRT_COLORS = ['#38bdf8', '#fb923c', '#f8fafc', '#a855f7', '#4ade80', '#facc15', '#ec4899'];
-const SHORTS_COLORS = ['#0f172a', '#111827', '#1e293b', '#172554', '#0b1120'];
-const HAIR_COLORS = ['#171210', '#3a2618', '#6b4423', '#b88a44', '#475569', '#991b1b'];
-const SKIN_COLORS = ['#f0c8a0', '#e0b48d', '#d29e74', '#b98156', '#8d5b38', '#5e3a22'];
-const STYLES: AIStyle[] = ['equilibrado', 'pegador', 'defensivo', 'sacador'];
-const SURFACES_LIST: SurfaceId[] = ['dura', 'tierra', 'hierba'];
-
-/**
- * Rostro/país/estilo de los primeros jugadores del circuito ATP.
- * TODO: completar semejanzas individuales (pelo, piel, equipación y rasgos) para los 250;
- * de momento los 60 primeros usan identidad real y el resto apariencia determinista.
- */
-const ATP_REAL_ROSTER: ReadonlyArray<{
-  name: string;
-  country: string;
-  style: AIStyle;
-  surface: SurfaceId;
-}> = [
-  { name: 'JANNIK SINNER', country: 'ITA', style: 'pegador', surface: 'dura' },
-  { name: 'CARLOS ALCARAZ', country: 'ESP', style: 'equilibrado', surface: 'tierra' },
-  { name: 'NOVAK DJOKOVIC', country: 'SRB', style: 'equilibrado', surface: 'dura' },
-  { name: 'ALEXANDER ZVEREV', country: 'GER', style: 'sacador', surface: 'dura' },
-  { name: 'DANIIL MEDVEDEV', country: 'RUS', style: 'defensivo', surface: 'dura' },
-  { name: 'CASPER RUUD', country: 'NOR', style: 'defensivo', surface: 'tierra' },
-  { name: 'ANDREY RUBLEV', country: 'RUS', style: 'pegador', surface: 'dura' },
-  { name: 'TAYLOR FRITZ', country: 'USA', style: 'sacador', surface: 'dura' },
-  { name: 'HUBERT HURKACZ', country: 'POL', style: 'sacador', surface: 'hierba' },
-  { name: 'GRIGOR DIMITROV', country: 'BUL', style: 'equilibrado', surface: 'dura' },
-  { name: 'STEFANOS TSITSIPAS', country: 'GRE', style: 'equilibrado', surface: 'tierra' },
-  { name: 'HOLGER RUNE', country: 'DEN', style: 'pegador', surface: 'tierra' },
-  { name: 'BEN SHELTON', country: 'USA', style: 'sacador', surface: 'dura' },
-  { name: 'ALEX DE MINAUR', country: 'AUS', style: 'defensivo', surface: 'dura' },
-  { name: 'TOMMY PAUL', country: 'USA', style: 'equilibrado', surface: 'dura' },
-  { name: 'LORENZO MUSETTI', country: 'ITA', style: 'equilibrado', surface: 'tierra' },
-  { name: 'FRANCES TIAFOE', country: 'USA', style: 'pegador', surface: 'dura' },
-  { name: 'JAKUB MENSIK', country: 'CZE', style: 'sacador', surface: 'dura' },
-  { name: 'JACK DRAPER', country: 'GBR', style: 'pegador', surface: 'dura' },
-  { name: 'KAREN KHACHANOV', country: 'RUS', style: 'pegador', surface: 'dura' },
-  { name: 'UGO HUMBERT', country: 'FRA', style: 'equilibrado', surface: 'dura' },
-  { name: 'ARTHUR FILS', country: 'FRA', style: 'pegador', surface: 'tierra' },
-  { name: 'LORENZO SONEGO', country: 'ITA', style: 'pegador', surface: 'dura' },
-  { name: 'MATTEO BERRETTINI', country: 'ITA', style: 'sacador', surface: 'hierba' },
-  { name: 'JIRI LEHECKA', country: 'CZE', style: 'pegador', surface: 'dura' },
-  { name: 'ALEJANDRO DAVIDOVICH', country: 'ESP', style: 'defensivo', surface: 'tierra' },
-  { name: 'SEBASTIAN KORDA', country: 'USA', style: 'equilibrado', surface: 'dura' },
-  { name: 'FLAVIO COBOLLI', country: 'ITA', style: 'pegador', surface: 'tierra' },
-  { name: 'ALEXANDER BUBLIK', country: 'KAZ', style: 'sacador', surface: 'dura' },
-  { name: 'FELIX AUGER-ALIASSIME', country: 'CAN', style: 'sacador', surface: 'dura' },
-  { name: 'ROBERTO BAUTISTA AGUT', country: 'ESP', style: 'defensivo', surface: 'dura' },
-  { name: 'PABLO CARRENO BUSTA', country: 'ESP', style: 'defensivo', surface: 'dura' },
-  { name: 'DENIS SHAPOVALOV', country: 'CAN', style: 'pegador', surface: 'dura' },
-  { name: 'ADRIAN MANNARINO', country: 'FRA', style: 'defensivo', surface: 'hierba' },
-  { name: 'BORNA CORIC', country: 'CRO', style: 'equilibrado', surface: 'dura' },
-  { name: 'MARIN CILIC', country: 'CRO', style: 'sacador', surface: 'hierba' },
-  { name: 'STAN WAWRINKA', country: 'SUI', style: 'pegador', surface: 'tierra' },
-  { name: 'GAEL MONFILS', country: 'FRA', style: 'defensivo', surface: 'dura' },
-  { name: 'KEI NISHIKORI', country: 'JPN', style: 'defensivo', surface: 'dura' },
-  { name: 'NICK KYRGIOS', country: 'AUS', style: 'sacador', surface: 'hierba' },
-  { name: 'CAMERON NORRIE', country: 'GBR', style: 'defensivo', surface: 'dura' },
-  { name: 'FRANCISCO CERUNDOLO', country: 'ARG', style: 'pegador', surface: 'tierra' },
-  { name: 'NICOLAS JARRY', country: 'CHI', style: 'sacador', surface: 'tierra' },
-  { name: 'TOMAS MARTIN ETCHEVERRY', country: 'ARG', style: 'defensivo', surface: 'tierra' },
-  { name: 'SEBASTIAN BAEZ', country: 'ARG', style: 'defensivo', surface: 'tierra' },
-  { name: 'MARIANO NAVONE', country: 'ARG', style: 'defensivo', surface: 'tierra' },
-  { name: 'JAUME MUNAR', country: 'ESP', style: 'defensivo', surface: 'tierra' },
-  { name: 'JOAO FONSECA', country: 'BRA', style: 'pegador', surface: 'dura' },
-  { name: 'ALEXEI POPYRIN', country: 'AUS', style: 'sacador', surface: 'dura' },
-  { name: 'TOMAS MACHAC', country: 'CZE', style: 'pegador', surface: 'dura' },
-  { name: 'ALEJANDRO TABILO', country: 'CHI', style: 'pegador', surface: 'tierra' },
-  { name: 'BRANDON NAKASHIMA', country: 'USA', style: 'defensivo', surface: 'dura' },
-  { name: 'GIOVANNI MPETSHI PERRICARD', country: 'FRA', style: 'sacador', surface: 'dura' },
-  { name: 'NUNO BORGES', country: 'POR', style: 'equilibrado', surface: 'tierra' },
-  { name: 'JAN-LENNARD STRUFF', country: 'GER', style: 'sacador', surface: 'dura' },
-  { name: 'PEDRO MARTINEZ', country: 'ESP', style: 'defensivo', surface: 'tierra' },
-  { name: 'THIAGO SEYBOTH WILD', country: 'BRA', style: 'pegador', surface: 'hierba' },
-  { name: 'YOSHIHITO NISHIOKA', country: 'JPN', style: 'defensivo', surface: 'dura' },
-  { name: 'MARCOS GIRON', country: 'USA', style: 'equilibrado', surface: 'dura' },
-  { name: 'RINKY HIJIKATA', country: 'AUS', style: 'equilibrado', surface: 'dura' },
-];
 const TOTAL_ATP_RANKING = 250;
 
 const ROUND_LABELS = ['R16', 'QF', 'SF', 'F'] as const;
@@ -252,19 +110,20 @@ export function sumActiveLedger(ledger: PointLedgerEntry[] | undefined, currentA
 }
 
 export function generateSeasonCalendar(): CalendarEvent[] {
+  // Torneos 100 % ficticios: Grandes Torneos, Masters y Finales propias.
   const named: Record<number, { name: string; city: string; tier: TournamentTier; surface: SurfaceId }> = {
-    3: { name: 'Open de Australia', city: 'Melbourne', tier: 'GRAND SLAM', surface: 'dura' },
-    7: { name: 'Masters 1000 Indian Wells', city: 'Indian Wells', tier: 'ATP 1000', surface: 'dura' },
-    14: { name: 'Masters 1000 Madrid', city: 'Madrid', tier: 'ATP 1000', surface: 'tierra' },
-    18: { name: 'Roland Garros', city: 'París', tier: 'GRAND SLAM', surface: 'tierra' },
-    23: { name: 'Wimbledon', city: 'Londres', tier: 'GRAND SLAM', surface: 'hierba' },
-    28: { name: 'Masters 1000 Cincinnati', city: 'Cincinnati', tier: 'ATP 1000', surface: 'dura' },
-    32: { name: 'US Open', city: 'Nueva York', tier: 'GRAND SLAM', surface: 'dura' },
-    36: { name: 'Masters 1000 Shanghái', city: 'Shanghái', tier: 'ATP 1000', surface: 'dura' },
-    40: { name: 'ATP Finals Tour', city: 'Turín', tier: 'FINALS', surface: 'dura' },
+    3: { name: 'Gran Torneo del Sol', city: 'Puerto Aurora', tier: 'GRAND SLAM', surface: 'dura' },
+    7: { name: 'Masters de Valdeluz', city: 'Valdeluz', tier: 'ATP 1000', surface: 'dura' },
+    14: { name: 'Masters de Tierra Roja', city: 'Monte Ámbar', tier: 'ATP 1000', surface: 'tierra' },
+    18: { name: 'Gran Torneo de Arcilla', city: 'Villa Ceniza', tier: 'GRAND SLAM', surface: 'tierra' },
+    23: { name: 'Gran Torneo de los Jardines', city: 'Casaverde', tier: 'GRAND SLAM', surface: 'hierba' },
+    28: { name: 'Masters de los Lagos', city: 'Lago Claro', tier: 'ATP 1000', surface: 'dura' },
+    32: { name: 'Gran Torneo de las Luces', city: 'Nova Yorka', tier: 'GRAND SLAM', surface: 'dura' },
+    36: { name: 'Masters del Dragón', city: 'Puerto Jade', tier: 'ATP 1000', surface: 'dura' },
+    40: { name: 'Finales del Circuito', city: 'Turrisol', tier: 'FINALS', surface: 'dura' },
   };
 
-  const cities = ['Sevilla', 'Valencia', 'Lyon', 'Acapulco', 'Basilea', 'Estoril', 'Ginebra', 'Viena', 'Mallorca', 'Múnich'];
+  const cities = ['Sevilla', 'Valencia', 'Lyon', 'Acapulco', 'Basilea', 'Estoril', 'Ginebra', 'Viena', 'Mallorca', 'Múnich', 'Barrio del Faro', 'Costa Brisa'];
   const calendar: CalendarEvent[] = [];
 
   for (let w = 1; w <= TOTAL_WEEKS; w += 1) {
@@ -311,35 +170,33 @@ function createNpcRankingEntry(i: number): RankingEntry {
     4,
     Math.round(3250 * Math.pow(1 - t, 2.05) + (totalNpc - i) * 0.6 * t),
   );
-  const real = ATP_REAL_ROSTER[i - 1];
-  const fn = FIRST_NAMES[(i * 7) % FIRST_NAMES.length] ?? 'Alex';
-  const ln =
-    LAST_NAMES[(i * 11 + Math.floor(i / FIRST_NAMES.length) * 7 + 3) % LAST_NAMES.length] ?? 'Vega';
-  const style = real?.style ?? STYLES[i % STYLES.length] ?? 'equilibrado';
-  const favSurface = real?.surface ?? SURFACES_LIST[i % SURFACES_LIST.length] ?? 'dura';
+  const perfil = crearTenistaFicticio(i - 1);
+  const style = perfil.estilo;
+  const favSurface = perfil.superficie;
   const baseSkill = clamp(0.95 - t * 0.43, 0.5, 0.95);
   const styleMod = (k: StatKey): number => {
     if (style === 'pegador' && (k === 'pot' || k === 'saq')) return 0.06;
     if (style === 'defensivo' && (k === 'vel' || k === 'res')) return 0.06;
     if (style === 'sacador' && k === 'saq') return 0.08;
     if (style === 'equilibrado' && k === 'pre') return 0.04;
+    if (style === 'jefe') return 0.03;
     return 0;
   };
   const topBoost = i <= 3 ? 0.04 : 0;
 
   return {
     id: `npc_${i}`,
-    name: real?.name ?? `${fn} ${ln}`.toUpperCase(),
-    country: real?.country ?? COUNTRIES[i % COUNTRIES.length] ?? 'ESP',
+    name: perfil.nombre,
+    country: perfil.pais,
     isPlayer: false,
     style,
     favSurface,
     weakSide: i % 2 === 0 ? 'backhand' : 'forehand',
     firstServePct: 58 + ((i * 5) % 18),
-    shirt: SHIRT_COLORS[(i * 3) % SHIRT_COLORS.length] ?? '#38bdf8',
-    shorts: SHORTS_COLORS[i % SHORTS_COLORS.length] ?? '#0f172a',
-    pelo: HAIR_COLORS[(i * 5) % HAIR_COLORS.length] ?? '#171210',
-    piel: SKIN_COLORS[(i * 2) % SKIN_COLORS.length] ?? '#d9a77e',
+    shirt: perfil.camiseta,
+    shorts: perfil.pantalon,
+    pelo: perfil.pelo,
+    piel: perfil.piel,
     stats: {
       pot: clamp(baseSkill + styleMod('pot') + topBoost, 0.42, 0.96),
       pre: clamp(baseSkill + styleMod('pre') + topBoost, 0.42, 0.96),
@@ -1240,7 +1097,8 @@ export function recordDrillScore(
   const prev = safeNum(data.drillRecords[drill], 0);
   const isNewRecord = s > prev;
   if (isNewRecord) data.drillRecords[drill] = s;
-  const bonusMoney = Math.round(s * 0.45);
+  // Solo se cobra la mejora de marca personal (evita farmear dinero repitiendo el mismo minijuego).
+  const bonusMoney = isNewRecord ? Math.round(s * 0.45) : 0;
   data.money += bonusMoney;
 
   const statMap: Record<DrillId, StatKey> = {
@@ -1274,6 +1132,9 @@ export function getQuickMatchConfig(params: {
   difficulty: DifficultyId;
   formatId: MatchFormatId;
   mode: MatchMode;
+  escenario?: EscenarioId;
+  clima?: ClimaId;
+  mutadores?: MutadoresPartido;
 }): MatchConfig {
   const preset =
     QUICK_MATCH_PRESETS.find((p) => p.id === params.opponentPresetId) ?? QUICK_MATCH_PRESETS[0]!;
@@ -1386,6 +1247,9 @@ export function getQuickMatchConfig(params: {
     difficulty: params.difficulty,
     format,
     actors,
+    escenario: params.escenario,
+    clima: params.clima,
+    mutadores: params.mutadores,
   };
 }
 

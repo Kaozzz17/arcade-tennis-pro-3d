@@ -344,6 +344,8 @@ export function decodificarCodigoSala(codigo: string): DescripcionSala {
 
 const SUPERFICIES_VALIDAS: readonly SurfaceId[] = ['dura', 'tierra', 'hierba'];
 const FORMATOS_VALIDOS: readonly MatchFormatId[] = [
+  'tiebreak7',
+  'muerte_subita',
   'rapido',
   'pro',
   'set',

@@ -25,7 +25,7 @@ import type {
   TimingQuality,
 } from '../types/game';
 import { clamp, decideAIAction, getMobilityFactor, getPrecisionFactor } from './ia';
-import { solveBallisticShot, stepBallPhysics } from './physics';
+import { configurarMutadoresFisica, solveBallisticShot, stepBallPhysics } from './physics';
 import { resolverTipoSaque } from './saque';
 import {
   evaluarTiming,
@@ -162,6 +162,7 @@ export class TennisMatch {
   constructor(config: MatchConfig, rng?: () => number) {
     this.config = config;
     this.rng = rng ?? Math.random;
+    configurarMutadoresFisica(config.mutadores);
 
     for (const a of config.actors) {
       this.actors.push({
@@ -250,6 +251,10 @@ export class TennisMatch {
       matchOver: false,
       winnerTeam: null,
     };
+
+    if (this.config.format.soloTiebreak) {
+      this.score.isTiebreak = true;
+    }
 
     this.stats = {
       aces: 0,
@@ -1677,6 +1682,12 @@ export class TennisMatch {
     if (this.score.matchOver) return;
     const loser: 0 | 1 = winner === 0 ? 1 : 0;
 
+    // Muerte súbita: el primer punto del partido lo decide todo.
+    if (this.config.format.muerteSubita) {
+      this.awardGame(winner, true);
+      return;
+    }
+
     if (this.score.isTiebreak) {
       this.score.tiebreakPoints[winner] += 1;
       const totalTb = this.score.tiebreakPoints[0] + this.score.tiebreakPoints[1];
@@ -1755,6 +1766,7 @@ export class TennisMatch {
   isMatchPoint(): boolean {
     if (this.score.matchOver) return false;
     const fmt = this.config.format;
+    if (fmt.muerteSubita) return true;
     for (const team of [0, 1] as const) {
       const opp: 0 | 1 = team === 0 ? 1 : 0;
       const needsSet = this.score.sets[team] === fmt.setsToWin - 1;

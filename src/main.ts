@@ -8,6 +8,7 @@ import './styles/tokens.css';
 import './styles/style.css';
 import './styles/menus.css';
 import './styles/inmersion.css';
+import './styles/pixel.css';
 
 import {
   applyTournamentMatchResult,
@@ -39,13 +40,46 @@ import {
 import { cargarInmersion, guardarInmersion } from './career/esquemaInmersion';
 import { defaultSettings, GameSettingsSchema } from './career/schemas';
 import { ProceduralAudioEngine } from './core/audio';
-import { HAIR_PALETTE, SETTINGS_KEY, SKIN_PALETTE } from './core/constants';
+import {
+  AI_STYLE_LABELS,
+  HAIR_PALETTE,
+  QUICK_MATCH_PRESETS,
+  SETTINGS_KEY,
+  SKIN_PALETTE,
+} from './core/constants';
 import { InputManager } from './core/input';
+import {
+  cargarMeta,
+  descubrirRivalMeta,
+  marcarRetoCompletado,
+  registrarEventoMeta,
+  retoDiario,
+  type EstadoMeta,
+} from './core/meta';
+import {
+  aplicarPreferenciasDom,
+  cargarPreferencias,
+  guardarPreferencias,
+  preferenciasPorDefecto,
+  type AccionTeclado,
+  type PreferenciasJuego,
+} from './core/preferencias';
+import {
+  cargarRanked,
+  registrarPartidaRanked,
+  eloRivalSugerido,
+  type EstadoRanked,
+} from './core/ranked';
+import {
+  enviarResultadoRankedRemoto,
+  hayRankedRemotoConfigurado,
+} from './core/rankedRemoto';
 import { ClienteRedP2P } from './core/red';
 import type { ErrorRed } from './core/red';
 import { ORDEN_TECNICAS, TECNICAS, esTecnicaId, type TecnicaId } from './engine/arcade';
 import { PartidaArcade, type EventoPartida, type OpcionesArcade } from './engine/partidaArcade';
 import { formatScoreSummary, TennisMatch } from './engine/partido';
+import { configurarMutadoresFisica } from './engine/physics';
 import {
   aplicarSnapshotPartido,
   crearRngSemilla,
@@ -79,7 +113,12 @@ import type {
   SnapshotPartido,
 } from './types/game';
 import { CasaUI } from './ui/casaUi';
-import { DrillRunner } from './ui/drills';
+import {
+  DRILL_CATALOG,
+  DrillRunner,
+  type ActiveDrillResult,
+  type MinijuegoId,
+} from './ui/drills';
 import { ControladorHistoria } from './ui/historiaUi';
 import { MatchHUD } from './ui/hud';
 import { PanelPostPartido, SecuenciaPrePartido } from './ui/inmersionUi';
@@ -190,6 +229,12 @@ class ArcadeTennisApp {
   private historiaEstado: EstadoHistoria | null = cargarHistoria();
   private inmersion: EstadoInmersion;
   private tecnicasCarreraActivas = cargarTecnicasCarrera();
+  private extras: PreferenciasJuego = cargarPreferencias();
+  private ranked: EstadoRanked = cargarRanked();
+  private meta: EstadoMeta = cargarMeta();
+  private rankedPendiente: { eloRival: number; rivalNombre: string } | null = null;
+  private retoDiarioActivo = false;
+  private readonly tactilRoot: HTMLElement | null = document.getElementById('tactil-root');
 
   private demoArcade: PartidaArcade;
   private activeMatch: TennisMatch | null = null;
@@ -255,6 +300,9 @@ class ArcadeTennisApp {
     this.renderer = new Renderer2D(this.canvas, 'dura');
     this.renderer.setQuality(this.settings.quality);
     this.renderer.setCameraMode(this.settings.camera);
+    this.aplicarExtrasAlEntorno();
+    this.montarControlesTactiles();
+    this.audio.startMusic('menu');
     this.audio.setVolumes(
       this.settings.masterVol,
       this.settings.sfxVol,
@@ -282,7 +330,14 @@ class ArcadeTennisApp {
         formatId: 'pro',
         mode: 'singles',
         tecnicas: true,
+        escenario: 'dura',
+        clima: 'despejado',
+        bolaGigante: false,
+        gravedadLunar: false,
       },
+      extras: this.extras,
+      ranked: this.ranked,
+      meta: this.meta,
       inspectPlayerId: null,
       rankingSearch: '',
       rankingStyleFilter: 'all',
@@ -324,10 +379,12 @@ class ArcadeTennisApp {
       this.uiRoot,
       (res) => {
         this.audio.playCall(res.isRecord ? 'win' : 'in');
-        const info = recordDrillScore(this.career, res.drillId, res.score);
-        if (this.career) saveCareer(this.career);
+        this.meta = registrarEventoMeta('minijuego');
+        this.uiState.meta = this.meta;
+        const bonus = this.registrarMinijuegoEnCarrera(res);
+        const estrellas = '★'.repeat(res.estrellas) + '☆'.repeat(3 - res.estrellas);
         this.toast(
-          `${res.isRecord ? '¡NUEVO RÉCORD!' : 'Entrenamiento completado'}: ${res.score} pts (combo x${Math.max(1, res.comboMax >= 8 ? 3 : res.comboMax >= 4 ? 2 : 1)})${info.bonusMoney > 0 ? ` · +${info.bonusMoney}€` : ''}`,
+          `${res.isRecord ? '¡NUEVO RÉCORD!' : 'Minijuego completado'}: ${res.score} pts ${estrellas} (combo máx. x${Math.max(1, res.comboMax >= 8 ? 3 : res.comboMax >= 4 ? 2 : 1)})${bonus > 0 ? ` · +${bonus}€` : ''}`,
           'ok',
         );
         this.navigate('entrenar');
@@ -336,6 +393,10 @@ class ArcadeTennisApp {
         this.navigate('entrenar');
       },
     );
+    this.drillRunner.onSonar = (tipo) => {
+      if (tipo === 'fallo') this.audio.playUiClick('error');
+      else this.audio.playCall('in');
+    };
 
     /* ==================== OVERLAYS: HISTORIA E INMERSIÓN ==================== */
 
@@ -525,10 +586,41 @@ class ArcadeTennisApp {
         }
         this.renderUI();
       },
-      launchDrill: (id: DrillId) => {
+      launchDrill: (id: MinijuegoId) => {
         this.hud.hide();
         this.drillRunner.start(id);
       },
+      updateExtras: (patch) => {
+        this.extras = { ...this.extras, ...patch };
+        guardarPreferencias(this.extras);
+        this.uiState.extras = this.extras;
+        this.aplicarExtrasAlEntorno();
+        this.renderUI();
+      },
+      setTecla: (accion, codigo) => {
+        if (!codigo) return;
+        const teclas = { ...this.extras.teclas };
+        for (const key of Object.keys(teclas) as AccionTeclado[]) {
+          if (key !== accion && teclas[key] === codigo) teclas[key] = preferenciasPorDefecto().teclas[key];
+        }
+        teclas[accion] = codigo;
+        this.extras = { ...this.extras, teclas };
+        guardarPreferencias(this.extras);
+        this.uiState.extras = this.extras;
+        this.aplicarExtrasAlEntorno();
+        this.toast(`Tecla asignada: ${codigo.replace('Key', '').replace('Digit', '')}`, 'ok');
+        this.renderUI();
+      },
+      resetTeclas: () => {
+        this.extras = { ...this.extras, teclas: preferenciasPorDefecto().teclas };
+        guardarPreferencias(this.extras);
+        this.uiState.extras = this.extras;
+        this.aplicarExtrasAlEntorno();
+        this.toast('Teclas restauradas.', 'info');
+        this.renderUI();
+      },
+      playRanked: () => this.iniciarPartidaRanked(),
+      playDaily: () => this.iniciarRetoDiario(),
       inspectPlayer: (id) => {
         this.uiState.inspectPlayerId = id;
       },
@@ -574,6 +666,10 @@ class ArcadeTennisApp {
           this.navigate('multijugador');
           return;
         }
+        if (this.activeMatchConfig?.context === 'ranked') {
+          this.iniciarPartidaRanked();
+          return;
+        }
         if (this.activeMatchConfig) {
           this.startMatch(structuredClone(this.activeMatchConfig));
         } else {
@@ -591,6 +687,7 @@ class ArcadeTennisApp {
         this.activeArcade = null;
         this.paused = false;
         this.uiState.inActiveMatch = false;
+        configurarMutadoresFisica(undefined);
         this.hud.hide();
         this.input.setMatchControlsEnabled(false);
         if (eraCarreraInmersion) {
@@ -603,6 +700,7 @@ class ArcadeTennisApp {
       afterResultAction: () => {
         const wasCareer = this.uiState.lastSummary?.config.context === 'career';
         const wasMultiplayer = this.uiState.lastSummary?.config.context === 'multijugador';
+        const wasRanked = this.uiState.lastSummary?.config.context === 'ranked';
         this.activeMatch = null;
         this.activeArcade = null;
         this.uiState.inActiveMatch = false;
@@ -611,6 +709,8 @@ class ArcadeTennisApp {
           this.limpiarRedYEstadoMp();
           this.activeMatchConfig = null;
           this.navigate('principal');
+        } else if (wasRanked) {
+          this.navigate('ranked');
         } else if (wasCareer && this.career) {
           this.navigate(this.career.activeTournament ? 'cuadro' : 'carrera');
         } else {
@@ -731,6 +831,93 @@ class ArcadeTennisApp {
     requestAnimationFrame(this.loop);
   }
 
+  private aplicarExtrasAlEntorno(): void {
+    aplicarPreferenciasDom(this.extras);
+    this.audio.setMusicVolume(this.extras.musicaVol);
+    this.renderer.setPreferenciasVisuales({
+      sinTemblor: this.extras.sinTemblor || this.settings.reducedMotion,
+      sinDestellos: this.extras.sinDestellos || this.settings.reducedMotion,
+      ayudas: this.extras.ayudas,
+      raquetaColor: this.extras.raquetaColor,
+      cintaColor: this.extras.cintaColor,
+      zapatillaColor: this.extras.zapatillaColor,
+    });
+    this.input.setTeclas(this.extras.teclas);
+    if (typeof document !== 'undefined') {
+      document.body.classList.toggle('tactil-on', this.extras.tactil);
+    }
+  }
+
+  private montarControlesTactiles(): void {
+    if (!this.tactilRoot) return;
+    this.tactilRoot.innerHTML = `
+      <div class="tactil-pad" aria-label="Cruceta táctil">
+        <span></span><button type="button" class="tactil-btn" data-touch="arriba">▲</button><span></span>
+        <button type="button" class="tactil-btn" data-touch="izquierda">◀</button><span></span><button type="button" class="tactil-btn" data-touch="derecha">▶</button>
+        <span></span><button type="button" class="tactil-btn" data-touch="abajo">▼</button><span></span>
+      </div>
+      <div class="tactil-acciones" aria-label="Acciones táctiles">
+        <button type="button" class="tactil-btn" data-touch="cortado">CORTE</button>
+        <button type="button" class="tactil-btn" data-touch="globo">GLOBO</button>
+        <button type="button" class="tactil-btn" data-touch="estirada">ESTIRA</button>
+        <button type="button" class="tactil-btn grande" data-touch="plano">PLANO / SAQUE</button>
+        <button type="button" class="tactil-btn" data-touch="especial">TÉCNICA</button>
+        <button type="button" class="tactil-btn" data-touch="liftado">LIFTADO</button>
+        <button type="button" class="tactil-btn" data-touch="sprint">SPRINT</button>
+        <button type="button" class="tactil-btn" data-touch="orden">ORDEN</button>
+      </div>
+    `;
+    this.tactilRoot.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
+      const accion = btn.dataset.touch as AccionTeclado;
+      const abajo = (e: PointerEvent): void => {
+        e.preventDefault();
+        this.input.setVirtual(accion, true);
+        btn.classList.add('pulsado');
+        btn.setPointerCapture?.(e.pointerId);
+      };
+      const arriba = (e: PointerEvent): void => {
+        e.preventDefault();
+        this.input.setVirtual(accion, false);
+        btn.classList.remove('pulsado');
+      };
+      btn.addEventListener('pointerdown', abajo);
+      btn.addEventListener('pointerup', arriba);
+      btn.addEventListener('pointercancel', arriba);
+      btn.addEventListener('lostpointercapture', arriba);
+    });
+  }
+
+  private registrarMinijuegoEnCarrera(res: ActiveDrillResult): number {
+    if (!this.career) return 0;
+    const meta = DRILL_CATALOG.find((d) => d.id === res.drillId);
+    const esHeredado =
+      res.drillId === 'precision' ||
+      res.drillId === 'serve_target' ||
+      res.drillId === 'blocks' ||
+      res.drillId === 'reflex';
+    if (esHeredado) {
+      const info = recordDrillScore(this.career, res.drillId as DrillId, res.score);
+      saveCareer(this.career);
+      this.uiState.career = this.career;
+      return info.bonusMoney;
+    }
+    let bonus = 0;
+    if (res.isRecord) {
+      bonus = Math.round(res.score * 0.45);
+      this.career.money += bonus;
+    }
+    const stat = meta?.stat ?? 'pre';
+    const tramos = Math.floor(res.score / 100);
+    if (tramos > 0) {
+      const actual = this.career.trainingBonus[stat] ?? 0;
+      const nuevo = Math.min(0.25, Math.max(actual, Math.round(tramos * 0.01 * 100) / 100));
+      if (nuevo !== actual) this.career.trainingBonus[stat] = nuevo;
+    }
+    saveCareer(this.career);
+    this.uiState.career = this.career;
+    return bonus;
+  }
+
   private sonidoUi(tipo: 'click' | 'hover' | 'confirm' | 'error' | 'win'): void {
     if (tipo === 'win') this.audio.playCall('win');
     else this.audio.playUiClick(tipo);
@@ -755,6 +942,18 @@ class ArcadeTennisApp {
   private navigate(screen: ScreenId): void {
     this.drillRunner.stop();
     this.audio.playUiClick('click');
+    if (!this.activeMatch) {
+      this.audio.startMusic(screen === 'historia' ? 'historia' : 'menu');
+      this.tactilRoot?.classList.remove('visible');
+    }
+    if (screen === 'ranked') {
+      this.ranked = cargarRanked();
+      this.uiState.ranked = this.ranked;
+    }
+    if (screen === 'logros' || screen === 'album') {
+      this.meta = cargarMeta();
+      this.uiState.meta = this.meta;
+    }
     if (screen !== 'casa') this.casa.ocultar();
     if (screen !== 'historia' && this.historia.estaAbierto) this.historia.cerrar();
     this.uiState.screen = screen;
@@ -901,7 +1100,7 @@ class ArcadeTennisApp {
   ): OpcionesArcade {
     const activasPorDefecto = cfg.context !== 'multijugador' && cfg.context !== 'demo';
     const activas =
-      cfg.context === 'multijugador'
+      cfg.context === 'multijugador' || cfg.context === 'ranked'
         ? false
         : cfg.context === 'quick' || cfg.context === 'exhibition'
           ? (cfg.tecnicasPermitidas ?? true)
@@ -943,8 +1142,84 @@ class ArcadeTennisApp {
       difficulty: d.difficulty,
       formatId: d.formatId,
       mode: d.mode,
+      escenario: d.escenario,
+      clima: d.clima,
+      mutadores: {
+        bolaGigante: d.bolaGigante,
+        gravedadLunar: d.gravedadLunar,
+      },
     });
     cfg.tecnicasPermitidas = d.tecnicas;
+    this.retoDiarioActivo = false;
+    this.rankedPendiente = null;
+    this.startMatch(cfg);
+  }
+
+  /** Reinicia el contador de grabación y avisos inmersivos. */
+  private iniciarPartidaRanked(): void {
+    this.audio.unlock();
+    this.ranked = cargarRanked();
+    const eloPropio = this.ranked.elo;
+    const eloRival = eloRivalSugerido(eloPropio);
+    const preset = QUICK_MATCH_PRESETS[Math.abs(Math.round(eloRival / 5)) % QUICK_MATCH_PRESETS.length] ?? QUICK_MATCH_PRESETS[0]!;
+    const dif = eloRival < 850 ? 'novato' : eloRival < 1100 ? 'estandar' : eloRival < 1400 ? 'pro' : eloRival < 1700 ? 'experto' : 'leyenda';
+    const superficies = ['dura', 'tierra', 'hierba'] as const;
+    const escenarios = ['dura', 'tierra', 'hierba', 'hielo', 'azotea', 'playa', 'nocturno'] as const;
+    const cfg = getQuickMatchConfig({
+      career: this.career,
+      opponentPresetId: preset.id,
+      surface: superficies[Math.abs(eloRival) % 3] ?? 'dura',
+      difficulty: dif,
+      formatId: eloRival >= 1400 ? 'pro' : 'rapido',
+      mode: 'singles',
+      escenario: escenarios[Math.abs(eloRival) % escenarios.length] ?? 'dura',
+      clima: 'despejado',
+    });
+    cfg.context = 'ranked';
+    cfg.tecnicasPermitidas = false;
+    // Estadísticas igualadas: ranked mide juego, no progresión de carrera.
+    for (const actor of cfg.actors) {
+      actor.stats = { pot: 0.76, pre: 0.76, saq: 0.76, vel: 0.76, res: 0.78 };
+    }
+    const humano = cfg.actors.find((a) => a.team === 0);
+    const rival = cfg.actors.find((a) => a.team === 1);
+    if (humano) {
+      humano.name = this.career?.playerName ?? 'TU TENISTA';
+      humano.stats = { pot: 0.76, pre: 0.76, saq: 0.76, vel: 0.76, res: 0.78 };
+    }
+    if (rival) rival.name = `${preset.name} · RANKED`;
+    this.rankedPendiente = { eloRival, rivalNombre: rival?.name ?? preset.name };
+    this.retoDiarioActivo = false;
+    this.toast(`Ranked: rival ${rival?.name ?? preset.name} · ${eloRival} ELO`, 'info');
+    this.startMatch(cfg);
+  }
+
+  /** Lanza el reto diario con la configuración determinista del día. */
+  private iniciarRetoDiario(): void {
+    const reto = retoDiario();
+    const presets = QUICK_MATCH_PRESETS;
+    const letra = reto.fecha.charCodeAt(reto.fecha.length - 1) || 1;
+    const preset = presets[letra % presets.length] ?? presets[0]!;
+    const cfg = getQuickMatchConfig({
+      career: this.career,
+      opponentPresetId: preset.id,
+      surface: reto.surface,
+      difficulty: reto.difficulty,
+      formatId: reto.formatId,
+      mode: 'singles',
+      escenario: reto.escenario,
+      clima: reto.escenario === 'playa' ? 'hojas' : reto.escenario === 'azotea' ? 'viento' : 'despejado',
+      mutadores: {
+        bolaGigante: reto.mutador === 'bolaGigante',
+        gravedadLunar: reto.mutador === 'gravedadLunar',
+      },
+    });
+    cfg.context = 'quick';
+    cfg.tecnicasPermitidas = !reto.sinTecnicas;
+    cfg.tournamentName = 'RETO DIARIO';
+    this.rankedPendiente = null;
+    this.retoDiarioActivo = true;
+    this.toast(`Reto diario: ${reto.descripcion}`, 'info');
     this.startMatch(cfg);
   }
 
@@ -977,6 +1252,24 @@ class ArcadeTennisApp {
     this.hud.show();
     this.input.setMatchControlsEnabled(true);
     this.renderer.setSurface(cfg.surface);
+    this.renderer.setAmbiente(cfg.escenario ?? cfg.surface, cfg.clima ?? 'despejado');
+    this.renderer.setPreferenciasVisuales({
+      sinTemblor: this.extras.sinTemblor || this.settings.reducedMotion,
+      sinDestellos: this.extras.sinDestellos || this.settings.reducedMotion,
+      ayudas: this.extras.ayudas,
+      raquetaColor: this.extras.raquetaColor,
+      cintaColor: this.extras.cintaColor,
+      zapatillaColor: this.extras.zapatillaColor,
+    });
+    this.tactilRoot?.classList.add('visible');
+    this.audio.startMusic('partido');
+    for (const actor of cfg.actors) {
+      if (actor.team === 1) {
+        descubrirRivalMeta(actor.id, actor.name, actor.country, AI_STYLE_LABELS[actor.style] ?? actor.style);
+      }
+    }
+    this.meta = cargarMeta();
+    this.uiState.meta = this.meta;
     this.hud.showCallout(
       cfg.tournamentName ?? 'PARTIDO EN VIVO',
       cfg.format.label,
@@ -1183,6 +1476,9 @@ class ArcadeTennisApp {
             : calidad === 'temprano' || calidad === 'tarde'
               ? '#facc15'
               : '#ff4d4d';
+        if (calidad === 'perfecto' && !silentAudio) {
+          this.input.vibrar(38, 0.35);
+        }
         const esMalo = calidad === 'muy_temprano' || calidad === 'muy_tarde';
         this.renderer.spawnImpactBurst(
           ev.x ?? 0,
@@ -1229,6 +1525,9 @@ class ArcadeTennisApp {
       } else if (ev.type === 'tecnica') {
         const def = TECNICAS[ev.id];
         if (!silentAudio) {
+          this.meta = registrarEventoMeta('tecnica');
+          this.uiState.meta = this.meta;
+          this.input.vibrar(80, 0.55);
           this.audio.playTechnique(def.elemento);
           this.audio.playCrowdReaction(0.85);
         }
@@ -2002,8 +2301,62 @@ class ArcadeTennisApp {
       saveCareer(this.career);
       this.uiState.career = this.career;
     }
+
+    // Progreso global: logros, reto diario y ranked local.
+    this.meta = registrarEventoMeta('partido');
+    if (summary.won) this.meta = registrarEventoMeta('victoria');
+    if (summary.stats.aces > 0) this.meta = registrarEventoMeta('ace', summary.stats.aces);
+    if (summary.stats.perfectHits > 0) {
+      this.meta = registrarEventoMeta('golpePerfecto', summary.stats.perfectHits);
+    }
+    if (summary.config.context === 'ranked' && this.rankedPendiente) {
+      const res = registrarPartidaRanked(this.ranked, {
+        gano: summary.won,
+        eloRival: this.rankedPendiente.eloRival,
+        rival: this.rankedPendiente.rivalNombre,
+        marcador: summary.scoreText,
+      });
+      this.ranked = res.estado;
+      this.uiState.ranked = this.ranked;
+      if (summary.won) this.meta = registrarEventoMeta('rankedVictoria');
+      const signo = res.delta >= 0 ? '+' : '';
+      this.toast(
+        `Ranked: ${signo}${res.delta} ELO (${res.estado.elo}) · ${res.divisionDespues.nombre}${res.subio ? ' · ¡ASCENSO!' : res.bajo ? ' · baja de división' : ''}`,
+        res.delta >= 0 ? 'ok' : 'info',
+      );
+      if (hayRankedRemotoConfigurado()) {
+        const pendiente = this.rankedPendiente;
+        void enviarResultadoRankedRemoto({
+          nombre: this.career?.playerName ?? 'TU TENISTA',
+          rival: pendiente.rivalNombre,
+          eloRival: pendiente.eloRival,
+          gano: summary.won,
+          marcador: summary.scoreText,
+          temporada: res.estado.temporada,
+        }).then((remoto) => {
+          if (!remoto.ok) {
+            this.toast(`Ranked global no disponible (${remoto.error ?? 'error'}); progreso guardado en local.`, 'info');
+          }
+        });
+      }
+      this.rankedPendiente = null;
+    }
+    if (this.retoDiarioActivo) {
+      if (summary.won) {
+        marcarRetoCompletado();
+        this.meta = cargarMeta();
+        this.toast('¡Reto diario completado! Vuelve mañana para el siguiente.', 'ok');
+      } else {
+        this.toast('Reto diario no superado. Puedes intentarlo de nuevo cuando quieras.', 'info');
+      }
+      this.retoDiarioActivo = false;
+    }
+    this.uiState.meta = this.meta;
     this.uiState.lastSummary = summary;
+    configurarMutadoresFisica(undefined);
     this.hud.hide();
+    this.tactilRoot?.classList.remove('visible');
+    this.audio.startMusic('menu');
     this.input.setMatchControlsEnabled(false);
     this.uiState.inActiveMatch = false;
     this.activeMatch = null;
@@ -2137,6 +2490,15 @@ class ArcadeTennisApp {
       if (this.activeMatch) {
         const partidoActual = this.activeMatch;
         const vista = this.activeArcade && !esInvitado ? this.activeArcade.getVista() : null;
+        const sc = partidoActual.score;
+        const momentoCaliente =
+          !sc.matchOver &&
+          (partidoActual.isMatchPoint() ||
+            (sc.isTiebreak && Math.max(sc.tiebreakPoints[0], sc.tiebreakPoints[1]) >= 6) ||
+            (!sc.isTiebreak && sc.points[0] >= 3 && sc.points[1] >= 3));
+        if (!this.paused && !esInvitado) {
+          this.audio.startMusic(momentoCaliente ? 'decisivo' : 'partido');
+        }
         this.renderer.render(partidoActual, dt, false, vista);
         this.hud.update(partidoActual, dt, {
           muted: this.settings.muted,

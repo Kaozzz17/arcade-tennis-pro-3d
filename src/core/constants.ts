@@ -1,8 +1,10 @@
 import type {
+  ClimaId,
   CoachDef,
   CoachId,
   DiffMod,
   DifficultyId,
+  EscenarioId,
   MatchFormat,
   MatchFormatId,
   PlayerPreset,
@@ -322,9 +324,27 @@ export const ESTAMINA = {
   PENALIZACION_MOVILIDAD_MAX: 0.24,
 } as const;
 
+export const DIFICULTADES: readonly DifficultyId[] = [
+  'novato',
+  'estandar',
+  'pro',
+  'experto',
+  'leyenda',
+];
+
+export const DIFFICULTY_LABELS: Record<DifficultyId, string> = {
+  novato: 'Novato',
+  estandar: 'Estándar',
+  pro: 'Pro',
+  experto: 'Experto',
+  leyenda: 'Leyenda',
+};
+
 export const DIFF_MODS: Record<DifficultyId, DiffMod> = {
+  novato: { speed: 0.68, delay: 1.9, error: 2.15, iq: 0.28, reach: 1.32 },
   estandar: { speed: 0.78, delay: 1.58, error: 1.75, iq: 0.42, reach: 1.42 },
   pro: { speed: 0.9, delay: 1.26, error: 1.32, iq: 0.62, reach: 1.58 },
+  experto: { speed: 0.96, delay: 1.1, error: 1.12, iq: 0.72, reach: 1.66 },
   leyenda: { speed: 1.0, delay: 0.98, error: 0.96, iq: 0.8, reach: 1.74 },
 };
 
@@ -415,6 +435,24 @@ export const SHOT_PROFILES: Record<
 };
 
 export const MATCH_FORMATS: Record<MatchFormatId, MatchFormat> = {
+  tiebreak7: {
+    id: 'tiebreak7',
+    label: 'Tie-break a 7',
+    gamesPerSet: 1,
+    setsToWin: 1,
+    winByTwo: true,
+    tiebreak: true,
+    soloTiebreak: true,
+  },
+  muerte_subita: {
+    id: 'muerte_subita',
+    label: 'Muerte súbita (1 punto)',
+    gamesPerSet: 1,
+    setsToWin: 1,
+    winByTwo: false,
+    tiebreak: false,
+    muerteSubita: true,
+  },
   rapido: {
     id: 'rapido',
     label: 'Rápido (3 juegos)',
@@ -455,6 +493,36 @@ export const MATCH_FORMATS: Record<MatchFormatId, MatchFormat> = {
     winByTwo: true,
     tiebreak: true,
   },
+};
+
+export const ESCENARIOS: readonly EscenarioId[] = [
+  'dura',
+  'tierra',
+  'hierba',
+  'hielo',
+  'azotea',
+  'playa',
+  'nocturno',
+];
+
+export const ESCENARIO_LABELS: Record<EscenarioId, string> = {
+  dura: 'Pista Dura',
+  tierra: 'Tierra Batida',
+  hierba: 'Hierba',
+  hielo: 'Pista de Hielo',
+  azotea: 'Azotea',
+  playa: 'Playa',
+  nocturno: 'Estadio Nocturno',
+};
+
+export const CLIMAS: readonly ClimaId[] = ['despejado', 'viento', 'lluvia', 'hojas'];
+
+export const CLIMA_LABELS: Record<ClimaId, string> = {
+  despejado: 'Despejado',
+  viento: 'Viento',
+  lluvia: 'Lluvia',
+  hojas: 'Hojas',
+  atardecer: 'Atardecer',
 };
 
 export const STORAGE_KEY = 'arcade_tennis_career_v3';
@@ -618,7 +686,7 @@ export const TIER_RULES: Record<TournamentTier, TierRule> = {
 export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   {
     id: 'preset_marco',
-    name: 'CARLOS ALCARAZ',
+    name: 'DANTE FALCÓN',
     country: 'ESP',
     style: 'equilibrado',
     favSurface: 'tierra',
@@ -634,7 +702,7 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'preset_hugo',
-    name: 'FRANCISCO CERUNDOLO',
+    name: 'MILO CÁRDENAS',
     country: 'ARG',
     style: 'defensivo',
     favSurface: 'tierra',
@@ -650,7 +718,7 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'preset_alvaro',
-    name: 'JANNIK SINNER',
+    name: 'IVO KESTREL',
     country: 'ITA',
     style: 'pegador',
     favSurface: 'dura',
@@ -666,7 +734,7 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'preset_leo',
-    name: 'HUBERT HURKACZ',
+    name: 'SOREN HALCONES',
     country: 'POL',
     style: 'sacador',
     favSurface: 'hierba',
@@ -682,8 +750,8 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
   },
   {
     id: 'npc_1',
-    name: 'NOVAK DJOKOVIC',
-    country: 'SRB',
+    name: 'KAITO ARANDA',
+    country: 'JPN',
     style: 'jefe',
     favSurface: 'dura',
     weakSide: 'forehand',
@@ -699,10 +767,10 @@ export const QUICK_MATCH_PRESETS: readonly PlayerPreset[] = [
 ];
 
 export const AI_STYLE_LABELS = {
-  equilibrado: 'Equilibrado',
-  pegador: 'Pegador',
-  defensivo: 'Defensivo',
-  sacador: 'Sacador',
+  equilibrado: 'Mago del efecto',
+  pegador: 'Cañonero',
+  defensivo: 'Muro',
+  sacador: 'Sacador-Volea',
   jefe: 'Jefe Nº1',
 } as const;
 

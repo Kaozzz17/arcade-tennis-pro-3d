@@ -1,3 +1,8 @@
+import {
+  TECLAS_POR_DEFECTO,
+  teclasConAlternativas,
+  type AccionTeclado,
+} from './preferencias';
 import type { GameInputState, ShotType } from '../types/game';
 
 /** Orden de golpes que cicla la rueda del ratón para el clic izquierdo. */
@@ -124,6 +129,51 @@ export class InputManager {
   private gamepadEnabled = true;
   private attachedElement: HTMLElement | null = null;
   private enabled = true;
+  private teclas: Record<AccionTeclado, string> = { ...TECLAS_POR_DEFECTO };
+  private virtualHeld = new Set<AccionTeclado>();
+  private virtualPressed = new Set<AccionTeclado>();
+  private virtualReleased = new Set<AccionTeclado>();
+
+  /** Reasigna los códigos de teclado de cada acción (teclas clásicas sin compilar). */
+  setTeclas(teclas: Partial<Record<AccionTeclado, string>>): void {
+    this.teclas = { ...this.teclas, ...teclas };
+  }
+
+  /** Botones táctiles en pantalla: pulsan las mismas acciones que el teclado. */
+  setVirtual(accion: AccionTeclado, pulsado: boolean): void {
+    if (pulsado) {
+      if (!this.virtualHeld.has(accion)) this.virtualPressed.add(accion);
+      this.virtualHeld.add(accion);
+    } else if (this.virtualHeld.has(accion)) {
+      this.virtualHeld.delete(accion);
+      this.virtualReleased.add(accion);
+    }
+  }
+
+  /** Vibración ligera del mando en golpes perfectos o puntos decisivos. */
+  vibrar(duracionMs = 60, intensidad = 0.35): void {
+    if (!this.gamepadEnabled || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    const pads = Array.from(navigator.getGamepads()).filter((p): p is Gamepad => p !== null && p.connected);
+    for (const pad of pads) {
+      const actuador = (
+        pad as Gamepad & {
+          vibrationActuator?: { playEffect?: (tipo: string, params: Record<string, number>) => Promise<unknown> };
+        }
+      ).vibrationActuator;
+      try {
+        void actuador
+          ?.playEffect?.('dual-rumble', {
+            startDelay: 0,
+            duration: Math.max(20, Math.min(400, duracionMs)),
+            weakMagnitude: Math.max(0, Math.min(1, intensidad)),
+            strongMagnitude: Math.max(0, Math.min(1, intensidad * 0.7)),
+          })
+          ?.catch(() => undefined);
+      } catch {
+        // Algunos navegadores exponen el actuador pero lo rechazan según el contexto.
+      }
+    }
+  }
 
   private readonly alConectarMando = (event: GamepadEvent): void => {
     if (this.indiceMando === null) this.indiceMando = event.gamepad.index;
@@ -232,6 +282,8 @@ export class InputManager {
   private readonly onBlur = (): void => {
     for (const code of this.keys) this.releasedKeys.add(code);
     this.keys.clear();
+    for (const accion of this.virtualHeld) this.virtualReleased.add(accion);
+    this.virtualHeld.clear();
     const soltarRatonIzquierdo = this.mouseLeftHeld;
     const soltarRatonDerecho = this.mouseRightHeld;
     this.mouseLeftHeld = false;
@@ -288,35 +340,45 @@ export class InputManager {
     let moveX = 0;
     let moveY = 0;
 
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveY += 1;
+    const pulsada = (accion: AccionTeclado): boolean =>
+      this.virtualHeld.has(accion) ||
+      teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.keys.has(c));
+    const acabaDePulsar = (accion: AccionTeclado): boolean =>
+      this.virtualPressed.has(accion) ||
+      teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.pressedKeys.has(c));
+    const acabaDeSoltar = (accion: AccionTeclado): boolean =>
+      this.virtualReleased.has(accion) ||
+      teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.releasedKeys.has(c));
 
-    let sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    let flatHeld = this.keys.has('KeyJ') || this.mouseLeftHeld;
-    let topspinHeld = this.keys.has('KeyK') || this.mouseRightHeld;
-    let sliceHeld = false;
-    let lobHeld = this.keys.has('KeyL');
-    let flatPressed = this.pressedKeys.has('KeyJ') || this.mouseLeftPressed;
-    let topspinPressed = this.pressedKeys.has('KeyK') || this.mouseRightPressed;
-    let slicePressed = false;
-    let lobPressed = this.pressedKeys.has('KeyL');
-    let flatReleased = this.releasedKeys.has('KeyJ') || this.mouseLeftReleased;
-    let topspinReleased = this.releasedKeys.has('KeyK') || this.mouseRightReleased;
-    let sliceReleased = false;
-    let lobReleased = this.releasedKeys.has('KeyL');
-    let specialPressed = this.pressedKeys.has('Space');
-    let divePressed = this.pressedKeys.has('KeyE');
-    let orderPressed = this.pressedKeys.has('KeyQ');
-    let cameraPressed = this.pressedKeys.has('KeyV');
-    let challengePressed = this.pressedKeys.has('KeyC');
+    if (pulsada('izquierda')) moveX -= 1;
+    if (pulsada('derecha')) moveX += 1;
+    if (pulsada('arriba')) moveY -= 1;
+    if (pulsada('abajo')) moveY += 1;
+
+    let sprint = pulsada('sprint');
+    let flatHeld = pulsada('plano') || this.mouseLeftHeld;
+    let topspinHeld = pulsada('liftado') || this.mouseRightHeld;
+    let sliceHeld = pulsada('cortado');
+    let lobHeld = pulsada('globo');
+    let flatPressed = acabaDePulsar('plano') || this.mouseLeftPressed;
+    let topspinPressed = acabaDePulsar('liftado') || this.mouseRightPressed;
+    let slicePressed = acabaDePulsar('cortado');
+    let lobPressed = acabaDePulsar('globo');
+    let flatReleased = acabaDeSoltar('plano') || this.mouseLeftReleased;
+    let topspinReleased = acabaDeSoltar('liftado') || this.mouseRightReleased;
+    let sliceReleased = acabaDeSoltar('cortado');
+    let lobReleased = acabaDeSoltar('globo');
+    let specialPressed = acabaDePulsar('especial');
+    let divePressed = acabaDePulsar('estirada');
+    let orderPressed = acabaDePulsar('orden');
+    let cameraPressed = acabaDePulsar('camara');
+    let challengePressed = acabaDePulsar('halcon');
     const mutePressed = this.pressedKeys.has('KeyM');
-    let pausePressed = this.pressedKeys.has('Escape');
+    let pausePressed = acabaDePulsar('pausa');
     let anyConfirmPressed =
       this.pressedKeys.has('Enter') ||
-      this.pressedKeys.has('Space') ||
-      this.pressedKeys.has('KeyJ') ||
+      acabaDePulsar('especial') ||
+      acabaDePulsar('plano') ||
       this.mouseLeftReleased;
 
     let gamepadConnected = false;
@@ -381,8 +443,17 @@ export class InputManager {
 
     const downHeld = moveY > 0.45;
 
+    // Leer los flancos antes de limpiar los buffers del sondeo.
+    let tecnicaSlot: number | undefined;
+    if (this.pressedKeys.has('Digit1')) tecnicaSlot = 0;
+    else if (this.pressedKeys.has('Digit2')) tecnicaSlot = 1;
+    else if (this.pressedKeys.has('Digit3')) tecnicaSlot = 2;
+    const skipPressed = this.pressedKeys.has('Enter');
+
     this.pressedKeys.clear();
     this.releasedKeys.clear();
+    this.virtualPressed.clear();
+    this.virtualReleased.clear();
     this.mouseLeftPressed = false;
     this.mouseRightPressed = false;
     this.mouseLeftReleased = false;
@@ -390,10 +461,6 @@ export class InputManager {
     if (!this.mouseLeftHeld && !this.mouseLeftReleased) this.ratonGolpe = false;
     const ruedaDelta = this.ruedaDelta;
     this.ruedaDelta = 0;
-    let tecnicaSlot: number | undefined;
-    if (this.pressedKeys.has('Digit1')) tecnicaSlot = 0;
-    else if (this.pressedKeys.has('Digit2')) tecnicaSlot = 1;
-    else if (this.pressedKeys.has('Digit3')) tecnicaSlot = 2;
 
     return {
       moveX,
@@ -428,7 +495,7 @@ export class InputManager {
       ratonGolpe: this.ratonGolpe || this.mouseLeftReleased,
       ruedaDelta,
       tecnicaSlot,
-      skipPressed: this.pressedKeys.has('Enter'),
+      skipPressed,
     };
   }
 }

@@ -1,5 +1,26 @@
 import { COURT, FISICA_BOLA, SHOT_PROFILES, SURFACES } from '../core/constants';
-import type { BallState, MatchMode, ShotType, SurfaceConfig, SurfaceId } from '../types/game';
+import type {
+  BallState,
+  MatchMode,
+  MutadoresPartido,
+  ShotType,
+  SurfaceConfig,
+  SurfaceId,
+} from '../types/game';
+
+// Mutadores de física (partido rápido). Como solo hay un partido activo a la vez,
+// se configuran al construir el motor y los comparten simulación, solver e IA.
+let gravedadMutador = 1;
+let radioBolaMutador: number = COURT.BALL_RADIUS;
+
+export function configurarMutadoresFisica(mutadores?: MutadoresPartido): void {
+  gravedadMutador = mutadores?.gravedadLunar ? 0.42 : 1;
+  radioBolaMutador = mutadores?.bolaGigante ? COURT.BALL_RADIUS * 1.85 : COURT.BALL_RADIUS;
+}
+
+export function getRadioBola(): number {
+  return radioBolaMutador;
+}
 
 export interface BounceEvent {
   x: number;
@@ -29,7 +50,7 @@ export function getNetHeightAt(x: number): number {
 }
 
 export function getShotGravity(shotType: ShotType): number {
-  return COURT.GRAVITY * SHOT_PROFILES[shotType].effG;
+  return COURT.GRAVITY * gravedadMutador * SHOT_PROFILES[shotType].effG;
 }
 
 export function getCourtBounds(
@@ -82,7 +103,7 @@ export function evaluateLineCall(
   serveTargetTeam: 0 | 1,
 ): { inBounds: boolean; distCm: number } {
   const b = getCourtBounds(mode, isServe, serveBox, serveTargetTeam);
-  const tol = COURT.BALL_RADIUS * 0.72;
+  const tol = radioBolaMutador * 0.72;
 
   const dxIn = Math.min(x - (b.minX - tol), b.maxX + tol - x);
   const dyIn = Math.min(y - (b.minY - tol), b.maxY + tol - y);
@@ -256,9 +277,9 @@ export function stepBallPhysics(
       }
     }
 
-    // Ground bounce at z = BALL_RADIUS
-    if (ball.z <= COURT.BALL_RADIUS && ball.vz < 0) {
-      ball.z = COURT.BALL_RADIUS;
+    // Ground bounce at z = BALL_RADIUS (o radio mutado por Bola Gigante)
+    if (ball.z <= radioBolaMutador && ball.vz < 0) {
+      ball.z = radioBolaMutador;
       const impactSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
 
       const bote = calcularBote(ball.vx, ball.vy, ball.vz, ball.spinX, ball.spinY, surf);
@@ -409,7 +430,7 @@ function resolverVelocidadParaTiempo(
   let vx = dx / vuelo;
   let vy = dy / vuelo;
   let vz =
-    (COURT.BALL_RADIUS - params.startZ + 0.5 * gravedad * vuelo * vuelo) / vuelo;
+    (radioBolaMutador - params.startZ + 0.5 * gravedad * vuelo * vuelo) / vuelo;
 
   let simulacion = simularVueloLibre(
     {
@@ -429,7 +450,7 @@ function resolverVelocidadParaTiempo(
   for (let i = 0; i < FISICA_BOLA.ITERACIONES_SOLVER; i += 1) {
     vx -= (simulacion.x - params.targetX) / vuelo;
     vy -= (simulacion.y - params.targetY) / vuelo;
-    vz -= (simulacion.z - COURT.BALL_RADIUS) / vuelo;
+    vz -= (simulacion.z - radioBolaMutador) / vuelo;
 
     simulacion = simularVueloLibre(
       {
@@ -610,8 +631,8 @@ export function predictBallLanding(
       }
     }
 
-    if (z <= COURT.BALL_RADIUS && vz < 0) {
-      z = COURT.BALL_RADIUS;
+    if (z <= radioBolaMutador && vz < 0) {
+      z = radioBolaMutador;
       if (!bounced) {
         bounced = true;
         bounceX = x;

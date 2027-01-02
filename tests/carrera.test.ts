@@ -39,11 +39,11 @@ class MemoryStorage implements Storage {
 }
 
 describe('Carrera Top 250 ATP', () => {
-  it('crea exactamente 250 jugadores con npc_1 JANNIK SINNER (3250 pts) y jugador #250 (2 pts)', () => {
+  it('crea exactamente 250 jugadores ficticios con npc_1 KAITO ARANDA (3250 pts) y jugador #250 (2 pts)', () => {
     const career = createNewCareer({ playerName: 'TEST PRO' });
     expect(career.rankings).toHaveLength(250);
     const boss = career.rankings.find((r) => r.id === 'npc_1');
-    expect(boss?.name).toBe('JANNIK SINNER');
+    expect(boss?.name).toBe('KAITO ARANDA');
     expect(boss?.rank).toBe(1);
     expect(boss?.points).toBe(3250);
     const player = getPlayerEntry(career);
