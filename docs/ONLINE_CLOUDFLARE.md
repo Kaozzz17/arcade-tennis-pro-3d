@@ -4,6 +4,14 @@ El juego incluye un **servidor autoritativo** en la carpeta [`server/`](../serve
 
 > **Sin servidor configurado el juego sigue funcionando completo**: partido rápido, carrera, historia, minijuegos, ranked local y P2P WebRTC. La pantalla «Multijugador Online» muestra la URL del Worker y la clasificación cuando está configurado.
 
+## 0. Instancia ya desplegada de este repositorio
+
+- **Worker:** <https://arcade-tennis-online.nade4codaw.workers.dev> (`/api/salud` → `{"ok":true,...}`, comprobado desde GitHub Actions).
+- **Cliente GitHub Pages:** la variable `VITE_ONLINE_URL` del repositorio ya apunta a esa URL y el build la incrusta; la pantalla **Multijugador Online** la detecta automáticamente.
+- **Secretos de GitHub configurados:** `CLOUDFLARE_API_TOKEN` (permiso `Account → Workers Scripts → Edit`) y `CLOUDFLARE_ACCOUNT_ID`.
+- **Despliegue automático:** cada push que toque `server/` o el motor compartido relanza `deploy-server.yml`, que despliega y ejecuta una comprobación de salud contra `/api/salud`.
+- Si haces un fork o cambias de cuenta, sigue los pasos de las secciones siguientes para poner tus propios secretos y variable.
+
 ## 1. Qué hay implementado
 
 - **Sala por partida** (`SalaPartida`): una Durable Object por código de sala. Simula con el mismo motor determinista (`src/engine/partidaArcade.ts`, `partida.ts`, `physics.ts`), a 25 Hz.

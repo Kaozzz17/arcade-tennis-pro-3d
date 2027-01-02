@@ -1,6 +1,6 @@
 # PENDIENTE — Arcade Tennis Pro 2D
 
-Estado de esta iteración: el juego compila, pasa lint/typecheck/tests (115) y build de producción, y se ha verificado en navegador el flujo de menú, partido rápido, ranked local, minijuegos, pantallas de Logros/Álbum/Ajustes, panel de depuración oculto y **partida online completa entre dos pestañas** contra el Worker local (emparejamiento, sala privada, saque, punto, resultado espejado en ambos clientes y vuelta al menú). El servidor de `server/` pasa su propio `typecheck` y se ha probado en local con `wrangler dev`: salud, sala privada, emparejamiento ranked, snapshots, partido de muerte súbita completo hasta `fin` y ranking.
+Estado de esta iteración: el juego compila, pasa lint/typecheck/tests (115) y build de producción, y se ha verificado en navegador el flujo de menú, partido rápido, ranked local, minijuegos, pantallas de Logros/Álbum/Ajustes, panel de depuración oculto y **partida online completa entre dos pestañas** contra el Worker local (emparejamiento, sala privada, saque, punto, resultado espejado en ambos clientes y vuelta al menú). El servidor de `server/` pasa su propio `typecheck`, está **desplegado en Cloudflare** en https://arcade-tennis-online.nade4codaw.workers.dev (health check `{"ok":true,...}` verificado desde GitHub Actions) y la URL está incrustada en el build de Pages mediante `VITE_ONLINE_URL`. En local con `wrangler dev` se probó además: salud, sala privada, emparejamiento ranked, snapshots, partido de muerte súbita completo hasta `fin` y ranking.
 
 ## Decisión de arquitectura
 
@@ -57,7 +57,7 @@ El juego mantiene el **modelo real-time por carga mantenida y soltar** estilo Ti
 - Entrenamientos jugables: los 13 minijuegos existen con récords y 3 estrellas, pero el calentamiento previo al partido sigue siendo un minijuego de timing de 3 pulsaciones.
 
 ### Multijugador online, P2P y ranked
-- **Cloudflare real**: el servidor está preparado y probado en local con `wrangler dev`, pero no se ha desplegado en una cuenta Cloudflare real desde este entorno (no hay credenciales). El workflow se salta el despliegue si faltan secretos.
+- **Cloudflare real**: Worker desplegado con GitHub Actions en https://arcade-tennis-online.nade4codaw.workers.dev y salud verificada desde el runner (`/api/salud`). La partida online completa se verificó en navegador contra `wrangler dev` local; desde el PC de desarrollo `workers.dev` no fue alcanzable por timeout de red, así que no se repitió la partida completa contra el Worker de producción (sí la comprobación HTTP desde GitHub Actions).
 - **Cuentas vinculadas** (OAuth/email): no implementadas; se juega como invitado con id local y apodo. El ELO online se asocia a ese id de navegador (sin anti-smurf fuerte).
 - **Ranked online**: el flujo de actualización de ELO en el lobby está implementado y el endpoint `/resultado` existe, pero no se ha podido completar una partida ranked `pro` entera en la prueba automatizada local (sí emparejamiento, sala, snapshot y ranking). El ranked local con Supabase opcional sigue disponible.
 - **Reconexión**: funciona por token mientras la Durable Object siga viva; si Cloudflare la reinicia tras perderse ambos sockets y expirar los 45 s de gracia, la partida en curso no se reanuda (no hay replay persistente de inputs).
@@ -74,3 +74,4 @@ El juego mantiene el **modelo real-time por carga mantenida y soltar** estilo Ti
 - Panel de depuración oculto: `F9` lo muestra con 5 sliders.
 - Flujos previos mantenidos: partido rápido, ranked local, minijuegos, logros, álbum, ajustes.
 - `npm run lint`, `npm run typecheck`, `npm test` (115 tests) y `npm run build`; en `server/`: `npm run typecheck`.
+- Workflows en GitHub Actions: `Deploy Online Server (Cloudflare Workers)` con despliegue real + health check `{"ok":true,"servicio":"arcade-tennis-online","version":1}` y `CI & Deploy to GitHub Pages` con el bundle nuevo (contiene la URL del Worker, modo online, passing y panel debug).
