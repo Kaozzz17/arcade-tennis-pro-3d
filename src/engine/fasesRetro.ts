@@ -71,8 +71,8 @@ export const FASE_RETRO = {
   POTENCIA_MINIMA: 0.08,
   /** Distancia en unidades de pista a la que se congela el partido al llegar la bola. */
   RADIO_LLEGADA: 1.35,
-  /** Radio base de la bola grande de la Fase 2 (fracción del ancho). */
-  BOLA_GRANDE_RADIO: 0.16,
+  /** Radio base de la bola de impacto (40% del tamaño visual anterior). */
+  BOLA_GRANDE_RADIO: 0.064,
   BOLA_GRANDE_IMPACTO_X: 0.5,
   BOLA_GRANDE_IMPACTO_Y: 0.76,
   BOLA_GRANDE_INICIO_X: 0.5,

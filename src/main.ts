@@ -2195,8 +2195,12 @@ class ArcadeTennisApp {
     }
 
     if (estado.fase === 'impacto' && faseLocal === 'impacto') {
-      const geometria = this.fasesRetro.bolaGrande;
-      if (gesto.inicio) this.fasesRetro.impactoAbajo(gesto.inicioX, gesto.inicioY, geometria);
+      if (gesto.inicio) {
+        const geometria = this.renderer.obtenerBolaFase(match, this.fasesRetro.vista());
+        if (this.fasesRetro.impactoAbajo(gesto.inicioX, gesto.inicioY, geometria)) {
+          this.renderer.marcarToqueFase(gesto.inicioX, gesto.inicioY);
+        }
+      }
       if (gesto.fin) {
         const resultado = this.fasesRetro.impactoSoltar(gesto.x, gesto.y);
         if (resultado) {
@@ -3231,9 +3235,11 @@ class ArcadeTennisApp {
     }
 
     if (fase === 'impacto') {
-      const geometria = this.fasesRetro.bolaGrande;
       if (gesto.inicio) {
-        this.fasesRetro.impactoAbajo(gesto.inicioX, gesto.inicioY, geometria);
+        const geometria = this.renderer.obtenerBolaFase(match, this.fasesRetro.vista());
+        if (this.fasesRetro.impactoAbajo(gesto.inicioX, gesto.inicioY, geometria)) {
+          this.renderer.marcarToqueFase(gesto.inicioX, gesto.inicioY);
+        }
       }
       if (gesto.fin) {
         const resultado = this.fasesRetro.impactoSoltar(gesto.x, gesto.y);
