@@ -423,6 +423,15 @@ export const SHOT_PROFILES: Record<
     staminaCost: 4.0,
     label: 'SMASH',
   },
+  passing: {
+    speed: 19.2,
+    arcClear: 0.52,
+    effG: 0.98,
+    spinX: 0.12,
+    spinY: 0.36,
+    staminaCost: 2.8,
+    label: 'PASSING',
+  },
   special: {
     speed: 26.0,
     arcClear: 0.38,
@@ -433,6 +442,32 @@ export const SHOT_PROFILES: Record<
     label: 'ESPECIAL',
   },
 };
+
+/**
+ * Matriz de contras entre golpes (piedra-papel-tijera tenístico):
+ * «fuerte» son los golpes rivales a los que este golpe domina; «debil», los que lo neutralizan.
+ * Se aplica de forma determinista a dispersión, riesgo y velocidad del golpe.
+ */
+export const CONTRAS_GOLPE: Record<ShotType, { fuerte: readonly ShotType[]; debil: readonly ShotType[] }> = {
+  flat: { fuerte: ['lob', 'drop'], debil: ['slice', 'passing'] },
+  topspin: { fuerte: ['slice', 'drop'], debil: ['flat', 'passing'] },
+  slice: { fuerte: ['flat', 'topspin'], debil: ['lob', 'smash'] },
+  lob: { fuerte: ['volley', 'drop'], debil: ['smash', 'passing'] },
+  drop: { fuerte: ['lob'], debil: ['passing', 'flat'] },
+  volley: { fuerte: ['flat', 'topspin'], debil: ['passing', 'lob'] },
+  smash: { fuerte: ['lob', 'drop'], debil: ['passing', 'slice'] },
+  passing: { fuerte: ['volley', 'drop'], debil: ['smash', 'lob'] },
+  special: { fuerte: ['flat', 'slice'], debil: [] },
+};
+
+/** Multiplicador de efectividad del golpe elegido frente al golpe rival entrante. */
+export function multiplicadorContra(golpe: ShotType, golpeRival: ShotType | null): number {
+  if (!golpeRival) return 1;
+  const tabla = CONTRAS_GOLPE[golpe];
+  if (tabla.fuerte.includes(golpeRival)) return 1.14;
+  if (tabla.debil.includes(golpeRival)) return 0.88;
+  return 1;
+}
 
 export const MATCH_FORMATS: Record<MatchFormatId, MatchFormat> = {
   tiebreak7: {
@@ -771,6 +806,15 @@ export const AI_STYLE_LABELS = {
   pegador: 'Cañonero',
   defensivo: 'Muro',
   sacador: 'Sacador-Volea',
+  jefe: 'Jefe Nº1',
+} as const;
+
+export const ARQUETIPO_LABELS = {
+  canonero: 'Cañonero',
+  muro: 'Muro',
+  sacador_volea: 'Sacador-Volea',
+  mago: 'Mago del efecto',
+  velocista: 'Velocista',
   jefe: 'Jefe Nº1',
 } as const;
 

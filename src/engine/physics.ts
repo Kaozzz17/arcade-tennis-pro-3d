@@ -1,4 +1,5 @@
 import { COURT, FISICA_BOLA, SHOT_PROFILES, SURFACES } from '../core/constants';
+import { balanceDebug } from '../core/debug';
 import type {
   BallState,
   MatchMode,
@@ -50,7 +51,7 @@ export function getNetHeightAt(x: number): number {
 }
 
 export function getShotGravity(shotType: ShotType): number {
-  return COURT.GRAVITY * gravedadMutador * SHOT_PROFILES[shotType].effG;
+  return COURT.GRAVITY * gravedadMutador * balanceDebug.gravedad * SHOT_PROFILES[shotType].effG;
 }
 
 export function getCourtBounds(
@@ -503,7 +504,7 @@ export function solveBallisticShot(params: {
 
   const speed = Math.max(
     FISICA_BOLA.VELOCIDAD_MINIMA_LANZAMIENTO,
-    profile.speed * (params.speedScale ?? 1),
+    profile.speed * (params.speedScale ?? 1) * balanceDebug.velocidadBola,
   );
   let flightTime = dist / speed;
 

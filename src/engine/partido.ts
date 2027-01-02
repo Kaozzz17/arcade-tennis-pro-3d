@@ -3,11 +3,13 @@
   COURT,
   ESTAMINA,
   FISICA_BOLA,
+  multiplicadorContra,
   SAQUE,
   SHOT_PROFILES,
   SURFACES,
   TIMING_GOLPE,
 } from '../core/constants';
+import { balanceDebug } from '../core/debug';
 import type {
   ActorState,
   BallState,
@@ -24,7 +26,32 @@ import type {
   ShotType,
   TimingQuality,
 } from '../types/game';
-import { clamp, decideAIAction, getMobilityFactor, getPrecisionFactor } from './ia';
+import {
+  clamp,
+  decideAIAction,
+  getMobilityFactor,
+  getPrecisionFactor,
+  inferirArquetipo,
+  type ScoutingJugador,
+} from './ia';
+
+const TODOS_LOS_GOLPES: readonly ShotType[] = [
+  'flat',
+  'topspin',
+  'slice',
+  'lob',
+  'drop',
+  'volley',
+  'smash',
+  'passing',
+  'special',
+];
+
+function crearConfianzaGolpes(): Record<ShotType, number> {
+  const salida = {} as Record<ShotType, number>;
+  for (const golpe of TODOS_LOS_GOLPES) salida[golpe] = 0.5;
+  return salida;
+}
 import { configurarMutadoresFisica, solveBallisticShot, stepBallPhysics } from './physics';
 import { resolverTipoSaque } from './saque';
 import {
@@ -148,6 +175,20 @@ export class TennisMatch {
   };
   playerOrder: DoublesOrder = 'back';
   replayCooldown = 0;
+  /** Confianza específica por tipo de golpe y equipo (0..1). Aciertos la suben; fallos la bajan. */
+  readonly confianzaGolpe: [Record<ShotType, number>, Record<ShotType, number>] = [
+    crearConfianzaGolpes(),
+    crearConfianzaGolpes(),
+  ];
+  /** Momentum del partido (0..100 por equipo): sube con puntos y golpes perfectos. */
+  momentum: [number, number] = [50, 50];
+  /** Número de cambios de lado (juegos impares y tie-break). */
+  cambiosLado = 0;
+  private cambioLadoPendiente = false;
+  private ultimoPuntoGanador: 0 | 1 | null = null;
+  private readonly direccionPreviaHumano = new Map<string, number>();
+  private readonly registroDireccion: Array<{ equipo: 0 | 1; x: -1 | 0 | 1 }> = [];
+  private readonly registroTipo: Array<{ equipo: 0 | 1; tipo: ShotType }> = [];
   private lastPointLoser: 0 | 1 | null = null;
   private bufferGolpe: {
     actorId: string;
@@ -172,6 +213,7 @@ export class TennisMatch {
         controller: a.controller,
         doublesSide: a.doublesSide,
         style: a.style,
+        arquetipo: inferirArquetipo(a),
         stats: { ...a.stats },
         difficulty: a.difficulty,
         shirt: a.shirt,
@@ -481,7 +523,10 @@ export class TennisMatch {
           : moviendo
             ? ESTAMINA.REGEN_MOVIMIENTO
             : ESTAMINA.REGEN_REPOSO;
-      actor.stamina = Math.min(ESTAMINA.MAX, actor.stamina + regen * effDt);
+      actor.stamina = Math.min(
+        ESTAMINA.MAX,
+        actor.stamina + regen * balanceDebug.regeneracionEstamina * effDt,
+      );
       if (!moviendo || this.phase === 'point_over') {
         actor.offBalance = Math.max(0, actor.offBalance - effDt * 3.8);
       }
@@ -597,7 +642,11 @@ export class TennisMatch {
 
         // Paso 1: MANTENER cualquier botón de golpeo inicia el lanzamiento.
         const manteniendo =
-          control.flatHeld || control.topspinHeld || control.sliceHeld || control.lobHeld;
+          control.flatHeld ||
+          control.topspinHeld ||
+          control.sliceHeld ||
+          control.lobHeld ||
+          Boolean(control.passingHeld);
         if (manteniendo) {
           this.serveTossActive = true;
           this.serveTossTime = 0;
@@ -642,8 +691,12 @@ export class TennisMatch {
         control.flatReleased ||
         control.topspinReleased ||
         control.sliceReleased ||
-        control.lobReleased;
-      const serveType = resolverTipoSaque(control);
+        control.lobReleased ||
+        Boolean(control.passingReleased);
+      const serveType = control.passingReleased && !control.flatReleased &&
+        !control.topspinReleased && !control.sliceReleased && !control.lobReleased
+        ? 'flat'
+        : resolverTipoSaque(control);
       if (soltado) {
         this.serveTossActive = false;
         this.serveTossTime = 0;
@@ -754,10 +807,16 @@ export class TennisMatch {
       extremoDireccion * clamp((0.55 - preFactor) / 0.23, 0, 1);
 
     // Diferencia real 1º vs 2º saque: velocidad, dispersión y margen al servicio
+    const presionSaque =
+      this.isBreakPoint() && server.team === this.score.serverTeam
+        ? 0.1 + 0.15 * (1 - this.momentum[server.team] / 100)
+        : 0;
+    const confianzaSaque = this.confianzaGolpe[server.team][shotType] ?? 0.5;
     const riskSpread =
-      (SAQUE.DISPERSION_CALIDAD[quality] * configSaque.DISPERSION) /
-      Math.max(0.55, preFactor);
-    const spreadEfectivo = riskSpread * (1 + presionDireccion * 0.8);
+      (SAQUE.DISPERSION_CALIDAD[quality] * configSaque.DISPERSION + presionSaque) /
+      Math.max(0.55, preFactor * (0.9 + 0.2 * confianzaSaque));
+    const spreadEfectivo =
+      riskSpread * balanceDebug.dispersionGolpe * (1 + presionDireccion * 0.8);
     let aimX = clamp(
       boxCenterX + this.serveAimOffset + (this.rng() * 2 - 1) * spreadEfectivo,
       boxMinX + 0.12,
@@ -769,7 +828,8 @@ export class TennisMatch {
     const riesgoFalta =
       (SAQUE.RIESGO_FALTA[quality] * configSaque.RIESGO_FALTA_MULT) /
         Math.max(0.6, preFactor) +
-      presionDireccion * (quality === 'perfecto' ? 0.12 : 0.2);
+      presionDireccion * (quality === 'perfecto' ? 0.12 : 0.2) +
+      presionSaque * 0.55;
     if (riesgoFalta > 0 && this.rng() < riesgoFalta) {
       const forzarAncha = presionDireccion > 0.25 && this.rng() < 0.65;
       if (!forzarAncha && (presionDireccion > 0.25 || this.rng() < 0.55)) {
@@ -1089,6 +1149,33 @@ export class TennisMatch {
         );
       }
     } else {
+      // Contrapié: si el jugador invierte la marcha a toda velocidad, la inercia lo hace resbalar.
+      const direccionX = Math.abs(input.moveX) > 0.25 ? Math.sign(input.moveX) : 0;
+      const direccionPrevia = this.direccionPreviaHumano.get(actor.id) ?? 0;
+      if (
+        direccionX !== 0 &&
+        direccionPrevia !== 0 &&
+        direccionX !== direccionPrevia &&
+        Math.hypot(actor.vx, actor.vy) > 4.6
+      ) {
+        actor.slideTimer = Math.max(actor.slideTimer, 0.24);
+        actor.offBalance = clamp(actor.offBalance + 0.35, 0, 1);
+        actor.vx *= 0.48;
+        actor.vy *= 0.62;
+        actor.stamina = Math.max(0, actor.stamina - 1.6);
+        if (superficie.hasFootprints) {
+          this.marks.push({
+            x: actor.x,
+            y: actor.y,
+            age: 0,
+            surface: this.config.surface,
+            kind: 'slide',
+            angle: Math.atan2(actor.vx, actor.vy),
+          });
+        }
+      }
+      this.direccionPreviaHumano.set(actor.id, direccionX);
+
       const speed = baseSpeed * sprintMult * (actor.charging ? 0.68 : 1.0);
       const targetVx = input.moveX * speed;
       const targetVy = input.moveY * speed;
@@ -1122,7 +1209,8 @@ export class TennisMatch {
         actor.stamina = Math.max(0, actor.stamina - ESTAMINA.DRENAJE_SPRINT * dt);
       }
       const moving = Math.hypot(actor.vx, actor.vy) / 9;
-      actor.offBalance = clamp(moving * 0.65, 0, 1);
+      // Conserva el desequilibrio extra de un resbalón/contrapié mientras siga en movimiento.
+      actor.offBalance = Math.max(actor.offBalance, clamp(moving * 0.65, 0, 1));
     }
 
     // Clamp inside playable arena (cada equipo en su mitad de la pista)
@@ -1146,7 +1234,11 @@ export class TennisMatch {
 
     // Mecánica de carga mantenida (control vs potencia)
     const chargingNow =
-      input.flatHeld || input.topspinHeld || input.sliceHeld || input.lobHeld;
+      input.flatHeld ||
+      input.topspinHeld ||
+      input.sliceHeld ||
+      input.lobHeld ||
+      Boolean(input.passingHeld);
     if (chargingNow && this.ball.lastTeam !== actor.team) {
       actor.charging = true;
       actor.charge = Math.min(1, actor.charge + dt * CARGA_GOLPE.VELOCIDAD_CARGA);
@@ -1154,17 +1246,19 @@ export class TennisMatch {
       actor.chargeShotType =
         input.ratonGolpe && input.golpeRaton
           ? input.golpeRaton
-          : input.lobHeld
-            ? input.downHeld
-              ? 'drop'
-              : 'lob'
-            : input.sliceHeld
-              ? 'slice'
-              : input.topspinHeld
-                ? input.downHeld
-                  ? 'slice'
-                  : 'topspin'
-                : 'flat';
+          : input.passingHeld
+            ? 'passing'
+            : input.lobHeld
+              ? input.downHeld
+                ? 'drop'
+                : 'lob'
+              : input.sliceHeld
+                ? 'slice'
+                : input.topspinHeld
+                  ? input.downHeld
+                    ? 'slice'
+                    : 'topspin'
+                  : 'flat';
 
       // Cargar golpes potentes consume stamina
       if (actor.isPowerShot) {
@@ -1178,7 +1272,8 @@ export class TennisMatch {
       input.flatReleased ||
       input.topspinReleased ||
       input.sliceReleased ||
-      input.lobReleased;
+      input.lobReleased ||
+      Boolean(input.passingReleased);
     const hitWindow = this.canHumanHit(actor, 2.35);
     const autoContact =
       chargingNow &&
@@ -1197,7 +1292,8 @@ export class TennisMatch {
       );
       let shot: ShotType = input.ratonGolpe && input.golpeRaton ? input.golpeRaton : actor.chargeShotType;
       if (actor.charge <= 0 && !input.ratonGolpe) {
-        if (input.sliceReleased) shot = 'slice';
+        if (input.passingReleased) shot = 'passing';
+        else if (input.sliceReleased) shot = 'slice';
         else if (input.topspinReleased) shot = input.downHeld ? 'slice' : 'topspin';
         else if (input.lobReleased) shot = input.downHeld ? 'drop' : 'lob';
         else shot = 'flat';
@@ -1340,9 +1436,47 @@ export class TennisMatch {
     return Math.hypot(this.ball.x - actor.x, this.ball.y - actor.y) <= reach;
   }
 
+  /** Construye el scout histórico de patrones del equipo rival (solo golpes ya ejecutados). */
+  private construirScouting(equipoRival: 0 | 1): ScoutingJugador {
+    const conteoDir: Record<string, number> = { '-1': 0, '0': 0, '1': 0 };
+    const conteoTipo = new Map<ShotType, number>();
+    let muestras = 0;
+    for (let i = this.registroDireccion.length - 1; i >= 0 && muestras < 14; i -= 1) {
+      const entrada = this.registroDireccion[i];
+      if (!entrada || entrada.equipo !== equipoRival) continue;
+      conteoDir[String(entrada.x)] = (conteoDir[String(entrada.x)] ?? 0) + 1;
+      muestras += 1;
+    }
+    for (let i = this.registroTipo.length - 1; i >= 0; i -= 1) {
+      const entrada = this.registroTipo[i];
+      if (!entrada || entrada.equipo !== equipoRival) continue;
+      conteoTipo.set(entrada.tipo, (conteoTipo.get(entrada.tipo) ?? 0) + 1);
+    }
+    let tipoPreferido: ShotType | null = null;
+    let maxTipo = 0;
+    for (const [tipo, veces] of conteoTipo) {
+      if (veces > maxTipo) {
+        maxTipo = veces;
+        tipoPreferido = tipo;
+      }
+    }
+    const izquierda = conteoDir['-1'] ?? 0;
+    const derecha = conteoDir['1'] ?? 0;
+    let direccionPreferida: -1 | 0 | 1 = 0;
+    if (derecha >= 3 && derecha > izquierda * 1.35) direccionPreferida = 1;
+    else if (izquierda >= 3 && izquierda > derecha * 1.35) direccionPreferida = -1;
+    return {
+      direccionPreferida,
+      tipoPreferido: maxTipo >= 3 ? tipoPreferido : null,
+      muestras,
+    };
+  }
+
   private updateAIActor(actor: ActorState, dt: number): void {
     const teammates = this.actors.filter((a) => a.team === actor.team);
     const opponents = this.actors.filter((a) => a.team !== actor.team);
+    const equipoRival: 0 | 1 = actor.team === 0 ? 1 : 0;
+    const hayHumanoRival = opponents.some((o) => o.controller === 'human');
 
     const decision = decideAIAction({
       actor,
@@ -1352,6 +1486,7 @@ export class TennisMatch {
       surface: this.config.surface,
       mode: this.config.mode,
       rng: this.rng,
+      scouting: hayHumanoRival ? this.construirScouting(equipoRival) : undefined,
     });
 
     const mob = getMobilityFactor(actor);
@@ -1435,6 +1570,14 @@ export class TennisMatch {
     porPotencia = false,
   ): void {
     this.registrarTiming(quality, valorNormalizado);
+    const golpeRival = this.ball.shotType;
+    const contra = multiplicadorContra(shotType, golpeRival);
+    const confianza = this.confianzaGolpe[actor.team][shotType] ?? 0.5;
+    const momentumEquipo = this.momentum[actor.team];
+    const presion =
+      this.isBreakPoint() && actor.team === this.score.serverTeam
+        ? 0.08 + 0.14 * (1 - momentumEquipo / 100)
+        : 0;
     const preFactor = getPrecisionFactor(actor);
     const qualityMult = porPotencia ? 1 : TIMING_GOLPE.VELOCIDAD[quality];
     const potBonus = 0.84 + clamp(actor.stats.pot, 0.3, 1.2) * 0.32;
@@ -1461,7 +1604,9 @@ export class TennisMatch {
         sobrecarga * CARGA_GOLPE.DISPERSION_SOBRECARGA
       : TIMING_GOLPE.DISPERSION[quality] +
         (actor.isPowerShot ? TIMING_GOLPE.DISPERSION_POTENCIA_EXTRA : 0);
-    const spread = dispersionBase / Math.max(0.5, preFactor);
+    const spread =
+      ((dispersionBase + presion) * balanceDebug.dispersionGolpe) /
+      Math.max(0.5, preFactor * contra * (0.86 + 0.28 * confianza));
     let finalX = aimXAjustado + (this.rng() * 2 - 1) * spread * 0.55;
     let finalY = aimYAjustado + (this.rng() * 2 - 1) * spread * 0.42;
 
@@ -1472,7 +1617,10 @@ export class TennisMatch {
         ? (sobrecarga * CARGA_GOLPE.RIESGO_SOBRECARGA) / Math.max(0.55, preFactor)
         : 0;
     const riesgo =
-      (riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor) : 0) + riesgoSobrecarga;
+      ((riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor * contra) : 0) +
+        riesgoSobrecarga) *
+      (1.25 - 0.5 * confianza) *
+      (1 + presion * 1.5);
     if (riesgo > 0 && this.rng() < riesgo) {
       const ladoFondo = actor.team === 0 ? -1 : 1;
       if (this.rng() < 0.55) {
@@ -1505,7 +1653,7 @@ export class TennisMatch {
       shotType,
       spinX,
       spinY,
-      speedScale: potBonus * qualityMult * chargeBoost,
+      speedScale: potBonus * qualityMult * chargeBoost * (0.94 + 0.08 * contra),
     });
 
     this.ball.vx = solved.vx;
@@ -1523,6 +1671,42 @@ export class TennisMatch {
     this.ball.firstBouncePos = null;
     this.ball.lastSpeedKmh = solved.speedKmh;
     this.ball.age = 0;
+
+    // Confianza por golpe + momentum + scout de patrones (solo lo ya golpeado).
+    const esPerfectoGolpe = quality === 'perfecto';
+    const deltaConfianza = esPerfectoGolpe
+      ? 0.06
+      : quality === 'temprano' || quality === 'tarde'
+        ? 0.02
+        : -0.035;
+    this.confianzaGolpe[actor.team][shotType] = clamp(confianza + deltaConfianza, 0.15, 1);
+    this.momentum[actor.team] = clamp(
+      momentumEquipo + (esPerfectoGolpe ? 2.5 : shotType === 'passing' ? 1.5 : 0.4),
+      0,
+      100,
+    );
+    const direccionGolpe: -1 | 0 | 1 =
+      Math.abs(finalX) < 1.1 ? 0 : finalX > 0 ? 1 : -1;
+    this.registroDireccion.push({ equipo: actor.team, x: direccionGolpe });
+    this.registroTipo.push({ equipo: actor.team, tipo: shotType });
+    if (this.registroDireccion.length > 24) this.registroDireccion.shift();
+    if (this.registroTipo.length > 24) this.registroTipo.shift();
+
+    // Contrapié: si el golpe va al lado contrario de la carrera del rival, este resbala.
+    for (const rival of this.actors) {
+      if (rival.team === actor.team) continue;
+      const ladoRival = rival.team === 0 ? 1 : -1;
+      const dx = finalX - rival.x;
+      if (
+        Math.abs(rival.vx) > 3.0 &&
+        rival.y * ladoRival > 0 &&
+        Math.abs(dx) > 1.4 &&
+        Math.sign(dx) === -Math.sign(rival.vx)
+      ) {
+        rival.offBalance = clamp(rival.offBalance + 0.38, 0, 1);
+        rival.slideTimer = Math.max(rival.slideTimer, 0.18);
+      }
+    }
 
     actor.swingTimer = 0.28;
     actor.swingType = shotType;
@@ -1653,6 +1837,15 @@ export class TennisMatch {
 
     this.phase = this.score.matchOver ? 'point_over' : 'point_over';
     this.phaseTimer = this.score.matchOver ? 1.85 : 1.35;
+    if (this.cambioLadoPendiente && !this.score.matchOver) {
+      this.cambioLadoPendiente = false;
+      this.phaseTimer = Math.max(this.phaseTimer, 2.25);
+      this.emit({
+        type: 'call',
+        label: 'CAMBIO DE LADO',
+        sub: 'Descanso · nueva dirección de ataque',
+      });
+    }
 
     for (const a of this.actors) {
       if (a.team === winner) a.celebrationTimer = 1.25;
@@ -1681,6 +1874,9 @@ export class TennisMatch {
   awardPoint(winner: 0 | 1): void {
     if (this.score.matchOver) return;
     const loser: 0 | 1 = winner === 0 ? 1 : 0;
+    this.ultimoPuntoGanador = winner;
+    this.momentum[winner] = clamp(this.momentum[winner] + 7, 0, 100);
+    this.momentum[loser] = clamp(this.momentum[loser] - 5, 0, 100);
 
     // Muerte súbita: el primer punto del partido lo decide todo.
     if (this.config.format.muerteSubita) {
@@ -1702,6 +1898,10 @@ export class TennisMatch {
         this.score.tiebreakPoints[winner] - this.score.tiebreakPoints[loser] >= 2
       ) {
         this.awardGame(winner, true);
+      } else if (totalTb % 6 === 0) {
+        // En tie-break se cambia de lado cada 6 puntos.
+        this.cambioLadoPendiente = true;
+        this.cambiosLado += 1;
       }
       return;
     }
@@ -1752,6 +1952,12 @@ export class TennisMatch {
       this.score.isTiebreak = true;
     }
 
+    // Cambio de lado tras juegos impares del set (si el set continúa).
+    if (!setWon && !this.score.matchOver && (gw + gl) % 2 === 1) {
+      this.cambioLadoPendiente = true;
+      this.cambiosLado += 1;
+    }
+
     this.switchServer();
   }
 
@@ -1761,6 +1967,37 @@ export class TennisMatch {
     if (this.config.mode === 'doubles') {
       this.score.serverActorIdx[nextServer] = (this.score.serverActorIdx[nextServer] + 1) % 2;
     }
+  }
+
+  /** ¿El equipo está a un punto de ganar el juego actual? */
+  isGamePointFor(team: 0 | 1): boolean {
+    if (this.score.matchOver) return false;
+    const opp: 0 | 1 = team === 0 ? 1 : 0;
+    if (this.config.format.muerteSubita) return true;
+    if (this.score.isTiebreak) {
+      return (
+        this.score.tiebreakPoints[team] >= 6 &&
+        this.score.tiebreakPoints[team] > this.score.tiebreakPoints[opp]
+      );
+    }
+    return this.score.points[team] >= 3 && this.score.points[team] > this.score.points[opp];
+  }
+
+  /** Punto de break: el restador está a un punto de romper el saque. */
+  isBreakPoint(): boolean {
+    if (this.score.matchOver || this.score.isTiebreak || this.config.format.muerteSubita) {
+      return false;
+    }
+    const receptor: 0 | 1 = this.score.serverTeam === 0 ? 1 : 0;
+    return this.isGamePointFor(receptor);
+  }
+
+  getConfianzaGolpe(team: 0 | 1, shot: ShotType): number {
+    return this.confianzaGolpe[team][shot] ?? 0.5;
+  }
+
+  getUltimoPuntoGanador(): 0 | 1 | null {
+    return this.ultimoPuntoGanador;
   }
 
   isMatchPoint(): boolean {

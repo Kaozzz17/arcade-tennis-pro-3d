@@ -6,7 +6,14 @@ import {
 import type { GameInputState, ShotType } from '../types/game';
 
 /** Orden de golpes que cicla la rueda del ratón para el clic izquierdo. */
-export const GOLPES_RUEDA_RATON: readonly ShotType[] = ['flat', 'topspin', 'slice', 'lob', 'drop'];
+export const GOLPES_RUEDA_RATON: readonly ShotType[] = [
+  'flat',
+  'topspin',
+  'slice',
+  'passing',
+  'lob',
+  'drop',
+];
 
 interface EntradaMando {
   moveX: number;
@@ -360,14 +367,17 @@ export class InputManager {
     let topspinHeld = pulsada('liftado') || this.mouseRightHeld;
     let sliceHeld = pulsada('cortado');
     let lobHeld = pulsada('globo');
+    const passingHeld = pulsada('passing');
     let flatPressed = acabaDePulsar('plano') || this.mouseLeftPressed;
     let topspinPressed = acabaDePulsar('liftado') || this.mouseRightPressed;
     let slicePressed = acabaDePulsar('cortado');
     let lobPressed = acabaDePulsar('globo');
+    const passingPressed = acabaDePulsar('passing');
     let flatReleased = acabaDeSoltar('plano') || this.mouseLeftReleased;
     let topspinReleased = acabaDeSoltar('liftado') || this.mouseRightReleased;
     let sliceReleased = acabaDeSoltar('cortado');
     let lobReleased = acabaDeSoltar('globo');
+    const passingReleased = acabaDeSoltar('passing');
     let specialPressed = acabaDePulsar('especial');
     let divePressed = acabaDePulsar('estirada');
     let orderPressed = acabaDePulsar('orden');
@@ -471,10 +481,12 @@ export class InputManager {
       topspinHeld,
       sliceHeld,
       lobHeld,
+      passingHeld,
       flatPressed,
       topspinPressed,
       slicePressed,
       lobPressed,
+      passingPressed,
       specialPressed,
       divePressed,
       orderPressed,
@@ -486,6 +498,7 @@ export class InputManager {
       topspinReleased,
       sliceReleased,
       lobReleased,
+      passingReleased,
       anyConfirmPressed,
       gamepadConnected,
       gamepadName,

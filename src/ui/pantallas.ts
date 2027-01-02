@@ -125,6 +125,7 @@ export interface UIState {
 
 export interface ScreenActions {
   navigate: (screen: ScreenId) => void;
+  abrirOnline: () => void;
   startQuickMatch: () => void;
   updateQuickDraft: (patch: Partial<QuickDraft>) => void;
   createCareer: (payload: {
@@ -359,7 +360,8 @@ export class ScreenManager {
             <button type="button" class="btn btn-cyan" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
               ${hasCareer ? `Carrera · #${p?.rank ?? 250}` : 'Crear carrera'}
             </button>
-            <button type="button" class="btn" data-nav="multijugador">Multijugador P2P</button>
+            <button type="button" class="btn btn-cyan" data-action="abrirOnline">Multijugador Online · Circuito mundial</button>
+            <button type="button" class="btn" data-nav="multijugador">Multijugador P2P (sin servidor)</button>
             <button type="button" class="btn" data-nav="como_jugar">Controles y tutorial</button>
           </div>
           <div class="hero-footer-links">
@@ -375,6 +377,7 @@ export class ScreenManager {
       </div>
     `;
     this.bindNav(actions);
+    this.root.querySelector('[data-action="abrirOnline"]')?.addEventListener('click', actions.abrirOnline);
   }
 
   private renderRapido(state: UIState, actions: ScreenActions): void {
@@ -1592,9 +1595,10 @@ export class ScreenManager {
                   <tr><td>Cortado (Slice)</td><td>S/↓ + K</td><td>Abajo + B</td></tr>
                   <tr><td>Globo (Lob)</td><td>L</td><td>Y</td></tr>
                   <tr><td>Dejada (Drop Shot)</td><td>S/↓ + L</td><td>Abajo + Y</td></tr>
+                  <tr><td>Passing (contra rival en la red)</td><td>I</td><td>—</td></tr>
                   <tr><td>Golpe con ratón + puntería</td><td>Click Izq (apunta con el cursor)</td><td>—</td></tr>
                   <tr><td>Liftado con ratón</td><td>Click Der</td><td>—</td></tr>
-                  <tr><td>Elegir golpe del clic izquierdo</td><td>Rueda del ratón (cicla Plano, Topspin, Slice, Globo, Dejada)</td><td>—</td></tr>
+                  <tr><td>Elegir golpe del clic izquierdo</td><td>Rueda del ratón (cicla Plano, Topspin, Slice, Passing, Globo, Dejada)</td><td>—</td></tr>
                   <tr><td>Estirada acrobática</td><td>E</td><td>RB</td></tr>
                   <tr><td>Elegir técnica arcade (ranuras 1-3)</td><td>1 / 2 / 3</td><td>—</td></tr>
                   <tr><td>Ciclar técnica equipada en individuales</td><td>Q</td><td>Back / Select</td></tr>
@@ -1608,6 +1612,7 @@ export class ScreenManager {
             </div>
             <div class="inline-note">
               <strong>Peloteo:</strong> mantén pulsado el golpe y suelta cuando la aguja cruce el verde del medidor estirado (solo visible en el peloteo).
+              <strong>Contras:</strong> Passing y globo castigan al rival que sube a la red; el cortado frena al cañonero; el liftado castiga el cortado. Cambiar de dirección a toda velocidad hace resbalar (contrapié).
               <strong>Saque Tiebreak:</strong> durante el saque solo verás un redondel cerrándose sobre la bola; mantén pulsado y suelta cuando el aro toque el verde. Si el aro se cierra del todo, el saque sale tarde y penalizado.
               <strong>Técnicas:</strong> la barra de Espíritu se llena peloteando, con golpes perfectos y remontadas. Triángulo elemental: Fuego &gt; Bosque &gt; Viento &gt; Fuego. Si ambos lanzan técnica a la vez salta un choque de pulsaciones. Desactivadas en P2P competitivo; opcionales en partido rápido y carrera.
             </div>
@@ -1733,6 +1738,11 @@ export class ScreenManager {
             <div class="inline-note">
               La conexión usa <strong>STUN público</strong> para descubrir rutas directas. No requiere backend ni claves API y funciona en GitHub Pages. Algunas redes corporativas o NAT simétricos muy restrictivos pueden bloquear la conexión directa (haría falta un servidor TURN).
             </div>
+            <div class="card">
+              <div class="card-title"><span>¿Quieres emparejamiento mundial, ranked global y salas por código sin copiar códigos?</span><span class="chip cyan">ONLINE</span></div>
+              <div class="card-sub">Usa el servidor autoritativo en Cloudflare Workers con Durable Objects: partida rápida por región y nivel, ranked con ELO en servidor, reconexión y oferta de bot si no hay rivales.</div>
+              <button type="button" class="btn btn-cyan" data-action="mpOnline">Abrir Multijugador Online</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1740,6 +1750,7 @@ export class ScreenManager {
     this.bindNav(actions);
     this.root.querySelector('[data-action="mpHost"]')?.addEventListener('click', actions.entrarComoHost);
     this.root.querySelector('[data-action="mpGuest"]')?.addEventListener('click', actions.entrarComoInvitado);
+    this.root.querySelector('[data-action="mpOnline"]')?.addEventListener('click', actions.abrirOnline);
   }
 
   private renderMultijugadorHost(state: UIState, actions: ScreenActions): void {

@@ -18,6 +18,9 @@ export interface MutadoresPartido {
 
 export type AIStyle = 'equilibrado' | 'pegador' | 'defensivo' | 'sacador' | 'jefe';
 
+/** Arquetipos tácticos de IA que afinan el comportamiento sin cambiar el estilo guardado. */
+export type ArquetipoIA = 'canonero' | 'muro' | 'sacador_volea' | 'mago' | 'velocista' | 'jefe';
+
 export type ShotType =
   | 'flat'
   | 'topspin'
@@ -26,6 +29,7 @@ export type ShotType =
   | 'drop'
   | 'volley'
   | 'smash'
+  | 'passing'
   | 'special';
 
 export type TimingQuality = 'muy_temprano' | 'temprano' | 'perfecto' | 'tarde' | 'muy_tarde';
@@ -217,6 +221,8 @@ export interface ActorConfig {
   stats: PlayerStats;
   difficulty: DifficultyId;
   rank?: number;
+  /** Arquetipo táctico opcional (por defecto se deduce del estilo). */
+  arquetipo?: ArquetipoIA;
 }
 
 export interface MatchConfig {
@@ -273,6 +279,7 @@ export interface ActorState {
   controller: 'human' | 'ai';
   doublesSide: 'deuce' | 'ad';
   style: AIStyle;
+  arquetipo: ArquetipoIA;
   stats: PlayerStats;
   difficulty: DifficultyId;
   shirt: string;
@@ -520,10 +527,13 @@ export interface GameInputState {
   topspinHeld: boolean;
   sliceHeld: boolean;
   lobHeld: boolean;
+  /** Passing explícito (opcional por compatibilidad con entradas antiguas). */
+  passingHeld?: boolean;
   flatPressed: boolean;
   topspinPressed: boolean;
   slicePressed: boolean;
   lobPressed: boolean;
+  passingPressed?: boolean;
   specialPressed: boolean;
   divePressed: boolean;
   orderPressed: boolean;
@@ -535,6 +545,7 @@ export interface GameInputState {
   topspinReleased: boolean;
   sliceReleased: boolean;
   lobReleased: boolean;
+  passingReleased?: boolean;
   anyConfirmPressed: boolean;
   gamepadConnected: boolean;
   gamepadName: string;

@@ -1,0 +1,21 @@
+name = "arcade-tennis-online"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# Una sala Durable Object por partida y un Lobby global para emparejamiento,
+# ranked y salas privadas. El plan gratuito de Workers incluye Durable Objects
+# con almacenamiento SQLite.
+[[durable_objects.bindings]]
+name = "SALA"
+class_name = "SalaPartida"
+
+[[durable_objects.bindings]]
+name = "LOBBY"
+class_name = "Lobby"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SalaPartida", "Lobby"]
+
+[observability]
+enabled = true

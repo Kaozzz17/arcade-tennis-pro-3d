@@ -1,6 +1,8 @@
 import { COURT, DIFF_MODS, ESTAMINA } from '../core/constants';
+import { balanceDebug } from '../core/debug';
 import type {
   ActorState,
+  ArquetipoIA,
   BallState,
   DifficultyId,
   DoublesOrder,
@@ -52,6 +54,36 @@ export interface AIDecision {
   sprint: boolean;
 }
 
+/**
+ * Patrones históricos del jugador (nunca la intención actual: solo lo ya golpeado).
+ * La IA los usa para anticipar porcentualmente cuando la dificultad tiene IQ suficiente.
+ */
+export interface ScoutingJugador {
+  direccionPreferida: -1 | 0 | 1;
+  tipoPreferido: ShotType | null;
+  muestras: number;
+}
+
+export function inferirArquetipo(actor: {
+  style: ActorState['style'];
+  arquetipo?: ArquetipoIA;
+  stats: ActorState['stats'];
+}): ArquetipoIA {
+  if (actor.arquetipo) return actor.arquetipo;
+  switch (actor.style) {
+    case 'pegador':
+      return 'canonero';
+    case 'defensivo':
+      return actor.stats.vel >= 0.84 ? 'velocista' : 'muro';
+    case 'sacador':
+      return 'sacador_volea';
+    case 'jefe':
+      return 'jefe';
+    default:
+      return 'mago';
+  }
+}
+
 export function getBaseHomePosition(
   actor: ActorState,
   mode: MatchMode,
@@ -59,8 +91,15 @@ export function getBaseHomePosition(
 ): { x: number; y: number } {
   const sideSign = actor.team === 0 ? 1 : -1;
   if (mode === 'singles') {
+    const arquetipo = inferirArquetipo(actor);
     const styleOffset =
-      actor.style === 'sacador' ? -1.4 : actor.style === 'defensivo' ? 0.6 : 0;
+      arquetipo === 'sacador_volea'
+        ? -1.4
+        : arquetipo === 'muro' || arquetipo === 'velocista'
+          ? 0.6
+          : arquetipo === 'mago'
+            ? 0.15
+            : 0;
     return {
       x: 0,
       y: sideSign * (COURT.HALF_Y - 1.25 + styleOffset),
@@ -85,11 +124,13 @@ export function decideAIAction(params: {
   surface: SurfaceId;
   mode: MatchMode;
   rng?: () => number;
+  scouting?: ScoutingJugador;
 }): AIDecision {
   const { actor, teammates, opponents, ball, surface, mode } = params;
   const rng = params.rng ?? Math.random;
   const diff: { speed: number; delay: number; error: number; iq: number; reach: number } =
     DIFF_MODS[actor.difficulty as DifficultyId] ?? DIFF_MODS.pro;
+  const arquetipo = inferirArquetipo(actor);
 
   const sideSign = actor.team === 0 ? 1 : -1;
   const ballComingToMySide =
@@ -154,9 +195,20 @@ export function decideAIAction(params: {
         targetY = clamp(pred.y, -COURT.HALF_Y - 2.6, COURT.HALF_Y + 2.6);
       }
 
+      // Lectura de patrones ya golpeados por el rival: la IA se inclina hacia su lado
+      // preferido y ajusta la altura de espera, pero no conoce el botón antes del golpe.
+      const scouting = params.scouting;
+      if (scouting && scouting.muestras >= 2) {
+        const peso = diff.iq * Math.min(1, scouting.muestras / 5);
+        targetX += scouting.direccionPreferida * 1.25 * peso;
+        if (scouting.tipoPreferido === 'drop') targetY += sideSign * 1.15 * peso;
+        else if (scouting.tipoPreferido === 'lob') targetY -= sideSign * 0.9 * peso;
+      }
+
       const distToBall = Math.hypot(ball.x - actor.x, ball.y - actor.y);
       const distToTarget = Math.hypot(targetX - actor.x, targetY - actor.y);
-      sprint = distToTarget > 3.2 && actor.stamina > 25;
+      const umbralSprint = arquetipo === 'velocista' ? 2.1 : 3.2;
+      sprint = distToTarget > umbralSprint && actor.stamina > 25;
 
       const reachable = distToBall <= diff.reach * 1.06 && ball.z <= 2.95;
       const rightDepth = ball.y * sideSign > 0.8;
@@ -187,32 +239,69 @@ export function decideAIAction(params: {
     }
     const oppDeep = Math.abs(primaryOpp.y) > COURT.HALF_Y - 2.2;
     const oppAtNet = Math.abs(primaryOpp.y) < 5.0;
+    const scouting = params.scouting;
+    const leePatron = Boolean(scouting && scouting.muestras >= 3 && rng() < diff.iq * 0.7);
 
     if (ball.z > 2.05 && Math.abs(actor.y) < COURT.HALF_Y * 0.56) {
       shotType = 'smash';
       aimY = oppSideSign * 6.8;
-    } else if (actor.con >= COURT.SPECIAL_COST && actor.style === 'jefe' && rng() < 0.28) {
+    } else if (actor.con >= COURT.SPECIAL_COST && arquetipo === 'jefe' && rng() < 0.28) {
       shotType = 'special';
-    } else if (oppAtNet && rng() < diff.iq * 0.62) {
-      shotType = 'lob';
-      aimY = oppSideSign * (COURT.HALF_Y - 1.4);
-    } else if (oppDeep && actor.style !== 'defensivo' && rng() < 0.16 * diff.iq) {
+    } else if (oppAtNet && rng() < 0.34 + diff.iq * 0.34) {
+      // Passing o globo cuando el rival sube a la red: dos respuestas con contra distinta.
+      const prefiereGlobo =
+        arquetipo === 'muro' || arquetipo === 'mago' || (leePatron && scouting?.tipoPreferido === 'lob');
+      shotType = prefiereGlobo && rng() < 0.56 ? 'lob' : 'passing';
+      if (shotType === 'lob') {
+        aimY = oppSideSign * (COURT.HALF_Y - 1.4);
+      } else {
+        aimX = primaryOpp.x >= 0 ? halfX * (0.68 + rng() * 0.2) : -halfX * (0.72 + rng() * 0.18);
+        aimY = oppSideSign * (COURT.HALF_Y - 3.2);
+      }
+    } else if (oppDeep && arquetipo !== 'muro' && rng() < 0.16 * diff.iq) {
       shotType = 'drop';
       aimY = oppSideSign * 3.1;
     } else if (Math.abs(actor.y) < COURT.HALF_Y * 0.33 && ball.totalBounces === 0) {
       shotType = 'volley';
       aimY = oppSideSign * 6.5;
-    } else if (actor.style === 'defensivo' && rng() < 0.34) {
-      shotType = 'slice';
-    } else if (actor.style === 'pegador' && rng() < 0.56) {
+    } else if (arquetipo === 'mago') {
+      // Mago del efecto: construye con cortados, dejadas y liftados con ángulo.
+      const r = rng();
+      if (r < 0.36) {
+        shotType = 'slice';
+      } else if (r < 0.52 && oppDeep) {
+        shotType = 'drop';
+        aimY = oppSideSign * 3.0;
+      } else {
+        shotType = 'topspin';
+        if (rng() < diff.iq * 0.5) aimX = (aimX >= 0 ? 1 : -1) * halfX * (0.7 + rng() * 0.18);
+      }
+    } else if (arquetipo === 'velocista') {
+      // Velocista: peloteo físico, bolas profundas y abiertas para hacer correr al rival.
+      const r = rng();
+      if (r < 0.28 && oppDeep) {
+        shotType = 'drop';
+        aimY = oppSideSign * 3.2;
+      } else if (r < 0.46 && oppAtNet) {
+        shotType = 'passing';
+      } else {
+        shotType = r < 0.74 ? 'topspin' : 'flat';
+        aimX = (primaryOpp.x >= 0 ? -1 : 1) * halfX * (0.66 + rng() * 0.2);
+      }
+    } else if (arquetipo === 'muro' && rng() < 0.42) {
+      shotType = rng() < 0.72 ? 'slice' : 'lob';
+      if (shotType === 'lob') aimY = oppSideSign * (COURT.HALF_Y - 1.5);
+    } else if (arquetipo === 'canonero' && rng() < 0.58) {
       shotType = 'flat';
+    } else if (arquetipo === 'sacador_volea' && rng() < 0.3) {
+      shotType = rng() < 0.5 ? 'slice' : 'volley';
     } else {
       shotType = rng() < 0.68 ? 'topspin' : 'flat';
     }
   }
 
   // Apply precision/fatigue dispersion error
-  const errorSpread = (diff.error * 1.08) / Math.max(0.45, preFactor);
+  const errorSpread = (diff.error * balanceDebug.errorIA * 1.08) / Math.max(0.45, preFactor);
   aimX = clamp(aimX + (rng() * 2 - 1) * errorSpread * 0.55, -halfX - 0.38, halfX + 0.38);
   aimY = clamp(
     aimY + (rng() * 2 - 1) * errorSpread * 0.55,

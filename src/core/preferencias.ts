@@ -10,6 +10,7 @@ export type AccionTeclado =
   | 'liftado'
   | 'cortado'
   | 'globo'
+  | 'passing'
   | 'especial'
   | 'estirada'
   | 'orden'
@@ -42,6 +43,7 @@ export const TECLAS_POR_DEFECTO: Record<AccionTeclado, string> = {
   liftado: 'KeyK',
   cortado: 'KeyU',
   globo: 'KeyL',
+  passing: 'KeyI',
   especial: 'Space',
   estirada: 'KeyE',
   orden: 'KeyQ',
@@ -60,6 +62,7 @@ export const ETIQUETAS_ACCION: Record<AccionTeclado, string> = {
   liftado: 'Golpe liftado',
   cortado: 'Golpe cortado',
   globo: 'Globo',
+  passing: 'Passing',
   especial: 'Técnica / confirmar',
   estirada: 'Estirada',
   orden: 'Orden de dobles / saque-volea',

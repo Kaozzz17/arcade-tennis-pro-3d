@@ -47,6 +47,12 @@ import {
   SETTINGS_KEY,
   SKIN_PALETTE,
 } from './core/constants';
+import {
+  BALANCE_DEBUG_DEFECTO,
+  balanceDebug,
+  reiniciarBalanceDebug,
+  type BalanceDebug,
+} from './core/debug';
 import { InputManager } from './core/input';
 import {
   cargarMeta,
@@ -106,11 +112,14 @@ import type {
   GameInputState,
   GameSettings,
   MatchConfig,
+  MatchFormatId,
+  MatchMode,
   MensajeEstadoPartido,
   MensajeRed,
   RolRed,
   ScreenId,
   SnapshotPartido,
+  SurfaceId,
 } from './types/game';
 import { CasaUI } from './ui/casaUi';
 import {
@@ -122,6 +131,14 @@ import {
 import { ControladorHistoria } from './ui/historiaUi';
 import { MatchHUD } from './ui/hud';
 import { PanelPostPartido, SecuenciaPrePartido } from './ui/inmersionUi';
+import { OnlineUI } from './ui/onlineUi';
+import type {
+  ClienteOnline,
+  DatosPartidaOnline,
+  MensajeOnline,
+  ResultadoRankedOnline,
+  SalaOnline,
+} from './types/online';
 import {
   ScreenManager,
   type MultiplayerUIState,
@@ -141,10 +158,12 @@ function crearEntradaNeutral(): GameInputState {
     topspinHeld: false,
     sliceHeld: false,
     lobHeld: false,
+    passingHeld: false,
     flatPressed: false,
     topspinPressed: false,
     slicePressed: false,
     lobPressed: false,
+    passingPressed: false,
     specialPressed: false,
     divePressed: false,
     orderPressed: false,
@@ -156,11 +175,33 @@ function crearEntradaNeutral(): GameInputState {
     topspinReleased: false,
     sliceReleased: false,
     lobReleased: false,
+    passingReleased: false,
     anyConfirmPressed: false,
     gamepadConnected: false,
     gamepadName: '',
   };
 }
+
+const CAMPOS_EDGE_INPUT = [
+  'flatPressed',
+  'topspinPressed',
+  'slicePressed',
+  'lobPressed',
+  'passingPressed',
+  'specialPressed',
+  'divePressed',
+  'orderPressed',
+  'cameraPressed',
+  'challengePressed',
+  'mutePressed',
+  'pausePressed',
+  'flatReleased',
+  'topspinReleased',
+  'sliceReleased',
+  'lobReleased',
+  'passingReleased',
+  'anyConfirmPressed',
+] as const;
 
 function loadSettings(): GameSettings {
   try {
@@ -213,6 +254,7 @@ class ArcadeTennisApp {
   private readonly canvas = document.getElementById('pista-2d') as HTMLCanvasElement;
   private readonly hudRoot = document.getElementById('hud-root')!;
   private readonly uiRoot = document.getElementById('ui-root')!;
+  private readonly onlineRoot = document.getElementById('online-root')!;
   private readonly historiaRoot = document.getElementById('historia-root')!;
   private readonly inmersionRoot = document.getElementById('inmersion-root')!;
   private readonly toastRoot = document.getElementById('toast-root')!;
@@ -250,6 +292,22 @@ class ArcadeTennisApp {
   private readonly casa: CasaUI;
   private readonly prePartido: SecuenciaPrePartido;
   private readonly postPartido: PanelPostPartido;
+  private readonly onlineUi: OnlineUI;
+
+  // Partida online autoritativa (Cloudflare Workers + Durable Objects).
+  private online: {
+    asiento: 0 | 1;
+    cliente: ClienteOnline;
+    nombreLocal: string;
+    nombreRival: string;
+    codigo: string;
+    sala: SalaOnline;
+    finalizado: boolean;
+  } | null = null;
+  private ultimoPartidoOnline = false;
+  private onlineInputPendiente: GameInputState = crearEntradaNeutral();
+  private onlineAcumEnvio = 0;
+  private onlineRankedPendiente: ResultadoRankedOnline | null = null;
 
   private opcionesPartidoActual = {
     esCarreraInmersion: false,
@@ -312,6 +370,7 @@ class ArcadeTennisApp {
     );
     this.input.setGamepadEnabled(this.settings.gamepadEnabled);
     this.input.attach(this.canvas);
+    this.montarPanelDebugOculto();
 
     this.inmersion =
       cargarInmersion() ??
@@ -373,6 +432,18 @@ class ArcadeTennisApp {
       onMensaje: (mensaje) => this.alRecibirMensajeRed(mensaje),
       onError: (error) => this.alErrorRed(error),
       onDesconexion: () => this.alDesconectarseRival(),
+    });
+
+    this.onlineUi = new OnlineUI(this.onlineRoot, {
+      onIniciarPartida: (datos) => this.iniciarPartidaOnline(datos),
+      onJugarBot: (modo, sala) => this.jugarBotOnline(modo, sala),
+      onCerrar: () => this.navigate('principal'),
+      onRankedActualizado: (res) => {
+        const signo = res.delta >= 0 ? '+' : '';
+        this.toast(`Ranked online: ${signo}${res.delta} ELO · ${res.elo} ELO en el servidor`, res.delta >= 0 ? 'ok' : 'info');
+      },
+      onSonido: (tipo) => this.sonidoUi(tipo),
+      getNombrePorDefecto: () => this.career?.playerName ?? this.inmersion.nombre ?? 'JUGADOR',
     });
 
     this.drillRunner = new DrillRunner(
@@ -474,6 +545,7 @@ class ArcadeTennisApp {
 
     this.actions = {
       navigate: (screen) => this.navigate(screen),
+      abrirOnline: () => this.abrirOnline(),
       startQuickMatch: () => this.startQuickMatch(),
       updateQuickDraft: (patch) => {
         this.uiState.quickDraft = { ...this.uiState.quickDraft, ...patch };
@@ -659,6 +731,12 @@ class ArcadeTennisApp {
         this.input.setMatchControlsEnabled(true);
       },
       restartMatch: () => {
+        if (this.ultimoPartidoOnline) {
+          this.ultimoPartidoOnline = false;
+          this.activeMatchConfig = null;
+          this.abrirOnline();
+          return;
+        }
         if (this.activeMatchConfig?.context === 'multijugador') {
           this.salirDeMultijugador();
           this.activeMatchConfig = null;
@@ -677,12 +755,18 @@ class ArcadeTennisApp {
         }
       },
       quitMatchToMenu: () => {
-        const eraMultijugador = this.activeMatchConfig?.context === 'multijugador';
+        const eraOnline = Boolean(this.online);
+        const eraMultijugador = this.activeMatchConfig?.context === 'multijugador' && !eraOnline;
         const eraCarreraInmersion = this.opcionesPartidoActual.esCarreraInmersion;
+        if (eraOnline) {
+          this.cerrarSesionOnline();
+          this.activeMatchConfig = null;
+        }
         if (eraMultijugador) {
           this.limpiarRedYEstadoMp();
           this.activeMatchConfig = null;
         }
+        this.ultimoPartidoOnline = false;
         this.activeMatch = null;
         this.activeArcade = null;
         this.paused = false;
@@ -698,14 +782,19 @@ class ArcadeTennisApp {
         this.navigate(this.career?.activeTournament ? 'carrera' : 'principal');
       },
       afterResultAction: () => {
+        const wasOnline = this.ultimoPartidoOnline;
         const wasCareer = this.uiState.lastSummary?.config.context === 'career';
         const wasMultiplayer = this.uiState.lastSummary?.config.context === 'multijugador';
         const wasRanked = this.uiState.lastSummary?.config.context === 'ranked';
         this.activeMatch = null;
         this.activeArcade = null;
         this.uiState.inActiveMatch = false;
+        this.ultimoPartidoOnline = false;
         this.hud.hide();
-        if (wasMultiplayer) {
+        if (wasOnline) {
+          this.activeMatchConfig = null;
+          this.navigate('principal');
+        } else if (wasMultiplayer) {
           this.limpiarRedYEstadoMp();
           this.activeMatchConfig = null;
           this.navigate('principal');
@@ -848,6 +937,91 @@ class ArcadeTennisApp {
     }
   }
 
+  /** Panel de balance oculto: se abre con Ctrl+Shift+D o F9 y ajusta la física en vivo. */
+  private montarPanelDebugOculto(): void {
+    const panel = document.createElement('div');
+    panel.id = 'debug-panel';
+    const etiquetas: Record<keyof BalanceDebug, string> = {
+      velocidadBola: 'Velocidad bola',
+      gravedad: 'Gravedad',
+      dispersionGolpe: 'Dispersión golpe',
+      errorIA: 'Error IA',
+      regeneracionEstamina: 'Regen. estamina',
+    };
+    const filas = (Object.keys(BALANCE_DEBUG_DEFECTO) as (keyof BalanceDebug)[])
+      .map(
+        (clave) => `
+          <label style="display:grid;grid-template-columns:130px 1fr 44px;gap:8px;align-items:center;margin:4px 0;font-size:12px;">
+            <span>${etiquetas[clave]}</span>
+            <input type="range" min="0.4" max="2" step="0.05" value="${balanceDebug[clave]}" data-debug="${clave}" />
+            <strong data-debug-val="${clave}">${balanceDebug[clave].toFixed(2)}</strong>
+          </label>
+        `,
+      )
+      .join('');
+    panel.innerHTML = `
+      <div style="font-weight:700;letter-spacing:.08em;margin-bottom:6px;">BALANCE EN VIVO · DEBUG</div>
+      ${filas}
+      <div style="display:flex;gap:6px;margin-top:8px;">
+        <button type="button" data-debug-reset style="flex:1;">Restaurar</button>
+        <button type="button" data-debug-close style="flex:1;">Cerrar</button>
+      </div>
+    `;
+    Object.assign(panel.style, {
+      position: 'fixed',
+      top: '12px',
+      right: '12px',
+      width: '330px',
+      maxWidth: 'calc(100vw - 24px)',
+      padding: '12px 14px',
+      background: 'rgba(3,8,20,0.94)',
+      color: '#e2e8f0',
+      border: '2px solid #22d3ee',
+      borderRadius: '10px',
+      zIndex: '9999',
+      fontFamily: 'monospace',
+      pointerEvents: 'auto',
+      display: 'none',
+    } satisfies Partial<CSSStyleDeclaration>);
+    document.body.appendChild(panel);
+
+    panel.querySelectorAll<HTMLInputElement>('[data-debug]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const clave = input.dataset.debug as keyof BalanceDebug;
+        const valor = Number(input.value);
+        if (!Number.isFinite(valor)) return;
+        balanceDebug[clave] = valor;
+        const etiqueta = panel.querySelector(`[data-debug-val="${clave}"]`);
+        if (etiqueta) etiqueta.textContent = valor.toFixed(2);
+      });
+    });
+    panel.querySelector('[data-debug-reset]')?.addEventListener('click', () => {
+      reiniciarBalanceDebug();
+      panel.querySelectorAll<HTMLInputElement>('[data-debug]').forEach((input) => {
+        const clave = input.dataset.debug as keyof BalanceDebug;
+        input.value = String(balanceDebug[clave]);
+        const etiqueta = panel.querySelector(`[data-debug-val="${clave}"]`);
+        if (etiqueta) etiqueta.textContent = balanceDebug[clave].toFixed(2);
+      });
+    });
+    panel.querySelector('[data-debug-close]')?.addEventListener('click', () => {
+      panel.style.display = 'none';
+    });
+    window.addEventListener('keydown', (e) => {
+      const esAtajo = (e.ctrlKey && e.shiftKey && e.code === 'KeyD') || e.code === 'F9';
+      if (!esAtajo) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      e.preventDefault();
+      panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+    });
+  }
+
   private montarControlesTactiles(): void {
     if (!this.tactilRoot) return;
     this.tactilRoot.innerHTML = `
@@ -859,6 +1033,7 @@ class ArcadeTennisApp {
       <div class="tactil-acciones" aria-label="Acciones táctiles">
         <button type="button" class="tactil-btn" data-touch="cortado">CORTE</button>
         <button type="button" class="tactil-btn" data-touch="globo">GLOBO</button>
+        <button type="button" class="tactil-btn" data-touch="passing">PASSING</button>
         <button type="button" class="tactil-btn" data-touch="estirada">ESTIRA</button>
         <button type="button" class="tactil-btn grande" data-touch="plano">PLANO / SAQUE</button>
         <button type="button" class="tactil-btn" data-touch="especial">TÉCNICA</button>
@@ -941,6 +1116,7 @@ class ArcadeTennisApp {
 
   private navigate(screen: ScreenId): void {
     this.drillRunner.stop();
+    if (this.onlineUi.estaActivo) this.onlineUi.ocultar();
     this.audio.playUiClick('click');
     if (!this.activeMatch) {
       this.audio.startMusic(screen === 'historia' ? 'historia' : 'menu');
@@ -1225,6 +1401,7 @@ class ArcadeTennisApp {
 
   private startMatch(cfg: MatchConfig, extra?: ExtraPartido): void {
     this.audio.unlock();
+    this.ultimoPartidoOnline = false;
     this.drillRunner.stop();
     if (this.historia.estaAbierto) this.historia.cerrar();
     this.casa.ocultar();
@@ -1445,7 +1622,12 @@ class ArcadeTennisApp {
   private togglePause(): void {
     if (!this.activeMatch || this.activeMatch.phase === 'match_over') return;
     if (this.activeMatchConfig?.context === 'multijugador') {
-      this.toast('La pausa no está disponible en partidas multijugador P2P.', 'info');
+      this.toast(
+        this.online
+          ? 'La pausa no está disponible en partidas online autoritativas.'
+          : 'La pausa no está disponible en partidas multijugador P2P.',
+        'info',
+      );
       return;
     }
     if (this.postPartido.estaActivo) return;
@@ -1645,6 +1827,241 @@ class ArcadeTennisApp {
       }
     }
     if (m.phase === 'serving' || m.phase === 'match_over') this.grabacion = [];
+  }
+
+  /* ==================== MULTIJUGADOR ONLINE (SERVIDOR AUTORITATIVO) ==================== */
+
+  private abrirOnline(): void {
+    this.audio.playUiClick('click');
+    this.drillRunner.stop();
+    if (!this.activeMatch) {
+      this.audio.startMusic('menu');
+      this.tactilRoot?.classList.remove('visible');
+    }
+    this.casa.ocultar();
+    if (this.historia.estaAbierto) this.historia.cerrar();
+    this.screens.hide();
+    this.onlineUi.mostrar();
+  }
+
+  private cerrarSesionOnline(): void {
+    const sesion = this.online;
+    if (!sesion) return;
+    this.online = null;
+    sesion.finalizado = true;
+    sesion.cliente.setCallbacks({
+      onMensaje: () => undefined,
+      onEstado: () => undefined,
+    });
+    sesion.cliente.desconectar();
+  }
+
+  private abandonarPartidaOnline(mensaje: string): void {
+    if (!this.online) return;
+    this.cerrarSesionOnline();
+    this.activeMatch = null;
+    this.activeArcade = null;
+    this.activeMatchConfig = null;
+    this.ultimoPartidoOnline = false;
+    this.paused = false;
+    this.uiState.inActiveMatch = false;
+    this.mpFinalizarInvitadoPendiente = false;
+    this.mpSnapshotPrevio = null;
+    this.mpSnapshotActual = null;
+    configurarMutadoresFisica(undefined);
+    this.hud.hide();
+    this.tactilRoot?.classList.remove('visible');
+    this.audio.startMusic('menu');
+    this.input.setMatchControlsEnabled(false);
+    this.toast(mensaje, 'error');
+    this.navigate('principal');
+  }
+
+  private iniciarPartidaOnline(datos: DatosPartidaOnline): void {
+    this.audio.unlock();
+    this.drillRunner.stop();
+    if (this.historia.estaAbierto) this.historia.cerrar();
+    this.casa.ocultar();
+    const sala = datos.sala;
+    const cfg = this.crearConfigMultijugador(
+      {
+        superficie: sala.superficie,
+        formatoId: sala.formatoId,
+        modo: sala.modo,
+        nombreHost: sala.nombreHost,
+        nombreInvitado: sala.nombreInvitado,
+      },
+      'host',
+      datos.semilla,
+    );
+    cfg.tournamentName =
+      sala.modoSala === 'ranked'
+        ? `RANKED ONLINE · ${sala.nombreHost} vs ${sala.nombreInvitado}`
+        : `ONLINE · ${sala.nombreHost} vs ${sala.nombreInvitado}`;
+    cfg.roundName =
+      sala.modoSala === 'ranked' ? 'Ranked online · servidor autoritativo' : 'Online · servidor autoritativo';
+
+    this.ultimoPartidoOnline = true;
+    this.online = {
+      asiento: datos.asiento,
+      cliente: datos.cliente,
+      nombreLocal: datos.nombreLocal,
+      nombreRival: datos.nombreRival,
+      codigo: datos.codigo,
+      sala,
+      finalizado: false,
+    };
+    this.activeMatchConfig = structuredClone(cfg);
+    this.activeArcade = null;
+    this.activeMatch = new TennisMatch(cfg);
+    this.opcionesPartidoActual = { esCarreraInmersion: false, esHistoria: false };
+    this.reiniciarGrabacionYAnimos();
+    this.paused = false;
+    this.uiState.inActiveMatch = true;
+    this.mpInputRemoto = null;
+    this.mpEventosPendientes = [];
+    this.mpSnapshotPrevio = null;
+    this.mpSnapshotActual = null;
+    this.mpTiempoSnapshotActual = 0;
+    this.mpFinalizarInvitadoPendiente = false;
+    this.mpSolicitudChallengeInvitado = false;
+    this.onlineInputPendiente = crearEntradaNeutral();
+    this.onlineAcumEnvio = 0;
+    this.onlineRankedPendiente = null;
+
+    this.screens.hide();
+    this.hud.show();
+    this.input.setMatchControlsEnabled(true);
+    this.renderer.setSurface(cfg.surface);
+    this.renderer.setAmbiente(cfg.escenario ?? cfg.surface, cfg.clima ?? 'despejado');
+    this.renderer.setPreferenciasVisuales({
+      sinTemblor: this.extras.sinTemblor || this.settings.reducedMotion,
+      sinDestellos: this.extras.sinDestellos || this.settings.reducedMotion,
+      ayudas: this.extras.ayudas,
+      raquetaColor: this.extras.raquetaColor,
+      cintaColor: this.extras.cintaColor,
+      zapatillaColor: this.extras.zapatillaColor,
+    });
+    this.tactilRoot?.classList.add('visible');
+    this.audio.startMusic('partido');
+    for (const actor of cfg.actors) {
+      if (actor.team === 1) {
+        descubrirRivalMeta(actor.id, actor.name, actor.country, AI_STYLE_LABELS[actor.style] ?? actor.style);
+      }
+    }
+    this.meta = cargarMeta();
+    this.uiState.meta = this.meta;
+    datos.cliente.setCallbacks({
+      onMensaje: (msg) => this.alRecibirMensajeOnline(msg),
+      onEstado: (estado, detalle) => this.alEstadoOnline(estado, detalle),
+      onLatencia: () => undefined,
+    });
+    this.hud.showCallout(
+      sala.modoSala === 'ranked' ? 'RANKED ONLINE · SERVIDOR AUTORITATIVO' : 'ONLINE · SERVIDOR AUTORITATIVO',
+      `${datos.nombreLocal} vs ${datos.nombreRival} · sin técnicas arcade`,
+      'lime',
+      2.2,
+    );
+  }
+
+  private enviarInputOnline(padInput: GameInputState, dt: number): void {
+    const sesion = this.online;
+    if (!sesion || sesion.finalizado) return;
+    const pend = this.onlineInputPendiente;
+    pend.moveX = padInput.moveX;
+    pend.moveY = padInput.moveY;
+    pend.sprint = padInput.sprint;
+    pend.downHeld = padInput.downHeld;
+    pend.flatHeld = padInput.flatHeld;
+    pend.topspinHeld = padInput.topspinHeld;
+    pend.sliceHeld = padInput.sliceHeld;
+    pend.lobHeld = padInput.lobHeld;
+    pend.passingHeld = Boolean(padInput.passingHeld);
+    pend.punteroX = padInput.punteroX;
+    pend.punteroY = padInput.punteroY;
+    pend.golpeRaton = padInput.golpeRaton;
+    pend.ratonGolpe = Boolean(padInput.ratonGolpe || pend.ratonGolpe);
+    for (const campo of CAMPOS_EDGE_INPUT) {
+      if (padInput[campo]) (pend as unknown as Record<string, unknown>)[campo] = true;
+    }
+    this.onlineAcumEnvio += dt;
+    if (this.onlineAcumEnvio < 0.04) return;
+    this.onlineAcumEnvio = 0;
+    const envio: GameInputState = { ...pend };
+    for (const campo of CAMPOS_EDGE_INPUT) {
+      (envio as unknown as Record<string, unknown>)[campo] = Boolean(
+        (pend as unknown as Record<string, unknown>)[campo],
+      );
+      (pend as unknown as Record<string, unknown>)[campo] = false;
+    }
+    const enviado = sesion.cliente.enviar({ t: 'input', input: envio });
+    if (!enviado) return;
+    if (!envio.flatHeld && !envio.topspinHeld && !envio.sliceHeld && !envio.lobHeld) {
+      pend.ratonGolpe = false;
+    }
+  }
+
+  private alRecibirMensajeOnline(msg: MensajeOnline): void {
+    if (msg.t === 'estado') {
+      if (!this.online || !this.activeMatch) return;
+      const espejado = this.online.asiento === 1;
+      const estado = espejado ? espejarSnapshotPartido(msg.estado) : msg.estado;
+      this.mpSnapshotPrevio = this.mpSnapshotActual ?? estado;
+      this.mpSnapshotActual = estado;
+      this.mpTiempoSnapshotActual = performance.now();
+      if (estado.eventos.length > 0) {
+        const eventos: EventoRed[] = espejado
+          ? estado.eventos.map((ev) => (typeof ev.won === 'boolean' ? { ...ev, won: !ev.won } : ev))
+          : estado.eventos;
+        this.procesarEventosMatch(eventos, false);
+      }
+      if (estado.fase === 'match_over') {
+        this.mpFinalizarInvitadoPendiente = true;
+      }
+      return;
+    }
+    if (msg.t === 'fin') {
+      if (msg.ranked) {
+        this.onlineRankedPendiente = msg.ranked;
+        this.onlineUi.registrarEloServidor(msg.ranked.elo);
+      }
+      return;
+    }
+    if (msg.t === 'error') {
+      this.toast(msg.mensaje, 'error');
+    }
+  }
+
+  private alEstadoOnline(estado: string, detalle?: string): void {
+    if (!this.online || this.online.finalizado) return;
+    if (estado === 'error' || (estado === 'desconectado' && this.activeMatch)) {
+      const mensaje = detalle ?? 'Se perdió la conexión con el servidor online.';
+      this.abandonarPartidaOnline(`Partida online interrumpida: ${mensaje}`);
+    }
+  }
+
+  private jugarBotOnline(
+    modo: 'rapida' | 'ranked',
+    sala: { superficie: SurfaceId; formatoId: MatchFormatId; modo: MatchMode; dificultad: DifficultyId },
+  ): void {
+    const cfg = getQuickMatchConfig({
+      career: this.career,
+      opponentPresetId: 'preset_hugo',
+      surface: sala.superficie,
+      difficulty: sala.dificultad,
+      formatId: modo === 'ranked' ? 'pro' : sala.formatoId,
+      mode: sala.modo,
+    });
+    cfg.context = 'quick';
+    cfg.tecnicasPermitidas = false;
+    cfg.tournamentName =
+      modo === 'ranked'
+        ? 'BOT ONLINE · PRÁCTICA (NO CUENTA PARA RANKED)'
+        : 'BOT ONLINE · PRÁCTICA';
+    cfg.roundName = 'Rival controlado por IA · se avisa que es un bot';
+    this.startMatch(cfg);
+    this.ultimoPartidoOnline = true;
+    this.toast('Modo práctica online: tu rival es un BOT, no un jugador humano.', 'info');
   }
 
   /* ==================== MULTIJUGADOR P2P ==================== */
@@ -1958,6 +2375,7 @@ class ArcadeTennisApp {
 
   private iniciarPartidoMultijugador(sala: ConfigSalaP2P, semilla: number, rol: RolRed): void {
     this.audio.unlock();
+    this.ultimoPartidoOnline = false;
     this.drillRunner.stop();
     this.casa.ocultar();
     this.mpSala = { ...sala };
@@ -2166,6 +2584,9 @@ class ArcadeTennisApp {
                 topspinReleased: nuevo.topspinReleased || anterior.topspinReleased,
                 sliceReleased: nuevo.sliceReleased || anterior.sliceReleased,
                 lobReleased: nuevo.lobReleased || anterior.lobReleased,
+                passingHeld: nuevo.passingHeld || anterior.passingHeld,
+                passingPressed: nuevo.passingPressed || anterior.passingPressed,
+                passingReleased: nuevo.passingReleased || anterior.passingReleased,
                 anyConfirmPressed: nuevo.anyConfirmPressed || anterior.anyConfirmPressed,
               }
             : nuevo;
@@ -2264,7 +2685,14 @@ class ArcadeTennisApp {
 
   private finalizarPartidoLocal(match: TennisMatch): void {
     const summary = match.buildSummary();
-    if (summary.config.context === 'multijugador' && this.uiState.red.rol === 'invitado') {
+    const eraOnline = Boolean(this.online);
+    const asientoOnline = this.online?.asiento ?? 0;
+    const rankedOnline = this.onlineRankedPendiente;
+    this.onlineRankedPendiente = null;
+    const espejarResumen =
+      (summary.config.context === 'multijugador' && !eraOnline && this.uiState.red.rol === 'invitado') ||
+      (eraOnline && asientoOnline === 1);
+    if (espejarResumen) {
       summary.won = summary.score.winnerTeam === 1;
       summary.score.sets = [summary.score.sets[1], summary.score.sets[0]];
       summary.score.setGames = summary.score.setGames.map(([a, b]): [number, number] => [b, a]);
@@ -2351,6 +2779,15 @@ class ArcadeTennisApp {
       }
       this.retoDiarioActivo = false;
     }
+    if (eraOnline) {
+      this.ultimoPartidoOnline = true;
+      this.cerrarSesionOnline();
+      this.activeMatchConfig = null;
+      if (rankedOnline) {
+        if (summary.won) this.meta = registrarEventoMeta('rankedVictoria');
+        this.uiState.meta = this.meta;
+      }
+    }
     this.uiState.meta = this.meta;
     this.uiState.lastSummary = summary;
     configurarMutadoresFisica(undefined);
@@ -2429,13 +2866,15 @@ class ArcadeTennisApp {
     if (padInput.pausePressed && this.activeMatch) this.togglePause();
 
     if (this.activeMatch) {
-      const esMultijugador = this.activeMatchConfig?.context === 'multijugador';
+      const esOnline = Boolean(this.online);
+      const esMultijugador = this.activeMatchConfig?.context === 'multijugador' && !esOnline;
       const esInvitado = esMultijugador && this.uiState.red.rol === 'invitado';
       if (!this.paused) {
-        if (esInvitado) {
+        if (esOnline || esInvitado) {
           this.actualizarRenderInvitado();
           if (!this.mpFinalizarInvitadoPendiente) {
-            this.enviarInputInvitado(padInput);
+            if (esOnline) this.enviarInputOnline(padInput, dt);
+            else this.enviarInputInvitado(padInput);
           }
           if (this.mpFinalizarInvitadoPendiente) {
             this.finalizarPartidoInvitado();

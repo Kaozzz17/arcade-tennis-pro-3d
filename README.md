@@ -1,13 +1,21 @@
 # ARCADE TENNIS PRO 2D — El Último Set
 
-Juego de tenis **arcade 2D pixel art** para navegador, con **TypeScript estricto**, **Vite**, **Zod**, **Web Audio API procedural**, **Gamepad API** y **multijugador P2P con WebRTC nativo**. Sin backend obligatorio, sin assets externos con copyright y listo para **GitHub Pages**.
+Juego de tenis **arcade 2D pixel art** para navegador, con **TypeScript estricto**, **Vite**, **Zod**, **Web Audio API procedural**, **Gamepad API**, **multijugador P2P con WebRTC nativo** y **multijugador online global autoritativo** con **Cloudflare Workers + Durable Objects** (carpeta [`server/`](server)). El juego offline sigue funcionando sin backend; los assets son procedurales y está listo para **GitHub Pages**.
 
 **Enlace jugable:** https://kaozzz17.github.io/arcade-tennis-pro-3d/
+
+> **Multijugador online**: el cliente funciona sin servidor (modo offline + P2P). Para partida rápida mundial, ranked global con ELO en servidor y salas por código, despliega `server/` y pega la URL del Worker en la pantalla **Multijugador Online**, o define la variable `VITE_ONLINE_URL`. Guía paso a paso: [`docs/ONLINE_CLOUDFLARE.md`](docs/ONLINE_CLOUDFLARE.md).
 
 ![Menú principal](docs/capturas/menu.png)
 
 ## Novedades de esta versión
 
+- **Multijugador online global (Cloudflare Workers + Durable Objects)**: servidor autoritativo en `server/` que simula el partido con el mismo motor determinista; emparejamiento mundial por región/nivel, **ranked online con ELO y clasificación en servidor**, salas privadas por código, reconexión por token, límite de mensajes y oferta de bot claramente identificado si no hay rivales. Pantalla propia **Multijugador Online** (perfil de invitado, URL del Worker, ranking, búsqueda, sala y código). El P2P WebRTC sin servidor se mantiene.
+- **Golpe `passing` explícito** (tecla `I`, rueda del ratón o botón táctil) con perfil propio y **matriz de contras** entre golpes (passing/globo contra volea, cortado contra plano, liftado contra cortado, etc.), visible en el tutorial.
+- **Contrapié real**: invertir la marcha a toda velocidad provoca resbalón y desequilibrio; golpear al lado contrario de la carrera del rival lo desequilibra.
+- **Confianza por tipo de golpe, momentum, presión en punto de break y cambio de lado** (juegos impares y cada 6 puntos de tie-break) con avisos en HUD y descanso más largo.
+- **IA con arquetipos** (cañonero, muro, sacador-volea, mago del efecto, velocista y jefe), uso de passing/globo contra rivales en la red y **aprendizaje de patrones ya golpeados** (nunca lee la intención antes del golpe).
+- **Panel de depuración oculto**: `Ctrl+Shift+D` o `F9` abre sliders en vivo de velocidad de bola, gravedad, dispersión, error IA y regeneración de estamina (`src/core/debug.ts`).
 - **Dirección artística pixel arcade**: canvas interno de **640×360** escalado por enteros con `image-rendering: pixelated`, paleta coherente, paneles con borde grueso, sombras duras, tipografía monoespaciada retro, filtro CRT opcional y transiciones cortas.
 - **Pista viva**: público pixelado animado (con ola en puntos calientes), juez de silla, recogepelotas, jueces de línea, banquillos, cámaras de TV, marcador auxiliar, vallas con marcas ficticias (Espíritu, Cafés Faro, Raquetas Kestrel, Clínica Sol, Neo Saque, Racquet Zen, Cítrico FC).
 - **7 escenarios visuales**: Pista Dura, Tierra Batida, Hierba, **Pista de Hielo, Azotea, Playa** y **Estadio Nocturno**; climas **despejado, viento, lluvia, hojas**.
@@ -26,13 +34,13 @@ Juego de tenis **arcade 2D pixel art** para navegador, con **TypeScript estricto
 
 ## Contenido
 
-- **Peloteo 2D estilo Tiebreak**: pista 2.5D en trapecio, 3 superficies de juego (Dura, Tierra, Hierba) + 4 escenarios visuales extra, golpes Plano, Topspin, Slice, Globo, Dejada, Volea, Smash y Especial; saque Tiebreak con redondel; marcador de bote previsto (activable).
+- **Peloteo 2D estilo Tiebreak**: pista 2.5D en trapecio, 3 superficies de juego (Dura, Tierra, Hierba) + 4 escenarios visuales extra, golpes Plano, Topspin, Slice, Passing, Globo, Dejada, Volea, Smash y Especial; saque Tiebreak con redondel; marcador de bote previsto (activable); contras entre golpes y contrapié.
 - **Habilidades arcade originales (8 técnicas)**: Meteoro Carmesí, Serpiente Esmeralda, Huracán Fantasma, Muralla de Hielo, Paso Relámpago, Red Espejo, Trueno Vertical y Luna Falsa. Barra de Espíritu, triángulo Fuego > Bosque > Viento > Fuego, coste, nivel, evolución por uso, animación corta saltable con Enter, choque de técnicas con minijuego de pulsación, combos de dobles según química. Desactivadas en P2P y ranked; opcionales en partido rápido y carrera.
 - **Modo Historia «El Último Set»**: 5 capítulos, 29 escenas, 8 decisiones, 16 partidos (12 con técnicas de jefe), 5 misiones secundarias, 3 finales y salto del personaje a la carrera.
 - **Carrera Inmersiva**: casa con móvil, calendario, vitrina, armario, patrocinios, viajes/hotel, radio del circuito y legado; secuencia viaje → vestuario → calentamiento → pista → locutor; post-partido con rueda de prensa, portada, redes y repetición del mejor punto.
 - **Carrera ATP clásica** (250 tenistas ficticios, 40 semanas, 6 categorías, dobles, raquetas, mejoras, fisio, ranking, cuadros). Esquemas Zod y migración v2→v3 intactos.
+- **Multijugador online global** en Cloudflare Workers + Durable Objects (`server/`): partida rápida por región/nivel, ranked con ELO en servidor, salas privadas por código, reconexión, bot de práctica avisado, clasificación mundial e historial de perfiles. **Ranked online** con estadísticas igualadas y sin técnicas; el **ranked local** sigue disponible sin conexión. Guía: [`docs/ONLINE_CLOUDFLARE.md`](docs/ONLINE_CLOUDFLARE.md).
 - **Multijugador P2P** con `RTCPeerConnection` + `RTCDataChannel` y códigos base64url (sin backend): host autoritativo, interpolación, ping y aviso de desconexión.
-- **Ranked**: ver más abajo.
 
 ## Minijuegos (13)
 
@@ -67,6 +75,7 @@ Cada minijuego guarda récord, muestra estrellas (1★/2★/3★) y en carrera a
 
 ![Ranked](docs/capturas/ranked.png)
 ![Logros y reto diario](docs/capturas/logros.png)
+![Multijugador online](docs/capturas/online.png)
 
 ## Controles
 
@@ -79,7 +88,8 @@ Cada minijuego guarda récord, muestra estrellas (1★/2★/3★) y en carrera a
 | Golpe Cortado (Slice) | `U` | Botón CORTE | `X` |
 | Globo (Lob) | `L` | Botón GLOBO | `Y` |
 | Dejada | `S/↓` + `L` | — | `↓` + `Y` |
-| Elegir golpe del clic izquierdo | — | Rueda del ratón (Plano, Topspin, Slice, Globo, Dejada) | — |
+| Passing | `I` | Botón PASSING / rueda del ratón | — |
+| Elegir golpe del clic izquierdo | — | Rueda del ratón (Plano, Topspin, Slice, Passing, Globo, Dejada) | — |
 | Estirada acrobática | `E` | Botón ESTIRA | `RB` |
 | Técnicas (ranuras 1-3) | `1` / `2` / `3` | Botón TÉCNICA | — |
 | Ciclar técnica / orden dobles | `Q` | Botón ORDEN | `Back` / `Select` |
@@ -88,6 +98,7 @@ Cada minijuego guarda récord, muestra estrellas (1★/2★/3★) y en carrera a
 | Cambiar cámara | `V` | — | `L3` |
 | Ojo de Halcón | `C` | — | `R3` |
 | Silenciar / Pausa | `M` / `ESC` | Botones HUD | — / `Start` |
+| Panel de balance oculto | `Ctrl+Shift+D` / `F9` | — | — |
 
 Todas las teclas de acción se pueden **reasignar** en Ajustes → Controles reasignables. Los controles táctiles se activan en Ajustes → Controles táctiles (o `body.tactil-on`).
 
@@ -111,16 +122,24 @@ src/
 │   ├── red.ts              # WebRTC nativo y protocolo P2P
 │   ├── ranked.ts           # ELO, divisiones, temporadas, historial y clasificación local
 │   ├── rankedRemoto.ts     # Cliente Supabase opcional (REST)
+│   ├── online.ts           # Cliente WebSocket/HTTP del servidor Cloudflare
+│   ├── debug.ts            # Balance en vivo del panel oculto (F9)
 │   ├── meta.ts             # Logros, reto diario, álbum y cosméticos
 │   └── preferencias.ts     # CRT, accesibilidad, teclas, música y cosméticos
-├── engine/                 # partido.ts, physics.ts (Magnus determinista + mutadores), ia.ts, timing.ts, saque.ts, arcade.ts, partidaArcade.ts, sincronizacion.ts
+├── engine/                 # partido.ts, physics.ts (Magnus determinista + mutadores), ia.ts (arquetipos + scout), timing.ts, saque.ts, arcade.ts, partidaArcade.ts, sincronizacion.ts
 ├── render/                 # renderer2d.ts (pixel art 640×360), replay2d.ts
 ├── career/                 # carrera.ts, tenistas.ts (cantera ficticia), inmersion.ts, esquemaInmersion.ts, schemas.ts
 ├── story/                  # historia.ts (5 capítulos, escenas, decisiones, finales), guardado.ts
-├── ui/                     # pantallas.ts, hud.ts, drills.ts (13 minijuegos), historiaUi.ts, retratos.ts, inmersionUi.ts, casaUi.ts
-└── styles/                 # tokens.css, style.css, menus.css, inmersion.css, pixel.css
-tests/                      # Vitest: carrera, reglas, IA, red, input, saque, arcade, historia, inmersión, extras
-docs/                       # Capturas, ranked online y SQL de Supabase
+├── ui/                     # pantallas.ts, onlineUi.ts, hud.ts, drills.ts (13 minijuegos), historiaUi.ts, retratos.ts, inmersionUi.ts, casaUi.ts
+├── styles/                 # tokens.css, style.css, menus.css, inmersion.css, pixel.css
+└── types/                  # game.ts (contrato del juego), online.ts (protocolo online)
+server/                     # Worker + Durable Objects (SalaPartida y Lobby) con Wrangler
+├── src/index.ts            # Servidor autoritativo, emparejamiento, ranked y clasificación
+├── wrangler.toml           # Bindings SALA/LOBBY y migración de Durable Objects
+└── package.json            # Dependencias y scripts propios (no afectan al build raíz)
+tests/                      # Vitest: carrera, reglas, IA, red, input, saque, arcade, historia, inmersión, extras, mejoras
+docs/                       # Capturas, ranked online (Supabase) y guía Cloudflare (ONLINE_CLOUDFLARE.md)
+.github/workflows/          # deploy.yml (Pages) y deploy-server.yml (Cloudflare, opcional con secretos)
 ```
 
 Flujo de dependencias: `main.ts` conecta `ui/` ↔ `engine/` ↔ `render/`, apoyándose en `core/` y `career/`. `types/game.ts` es el contrato compartido.
@@ -143,8 +162,21 @@ En Windows/PowerShell usa `npm.cmd` si la política de ejecución bloquea `npm.p
 
 ## Despliegue
 
-`.github/workflows/deploy.yml` ejecuta `lint → typecheck → test → build` y publica `dist/` en GitHub Pages en cada push a `main`. `vite.config.ts` usa `base: './'` para que los assets funcionen bajo la subruta de Pages.
+`.github/workflows/deploy.yml` ejecuta `lint → typecheck → test → build` y publica `dist/` en GitHub Pages en cada push a `main`. `vite.config.ts` usa `base: './'` para que los assets funcionen bajo la subruta de Pages. La variable opcional `VITE_ONLINE_URL` (Settings → Secrets and variables → Actions → Variables) inyecta la URL del Worker en el build.
+
+`.github/workflows/deploy-server.yml` despliega `server/` en Cloudflare Workers si existen los secretos `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`; si faltan, muestra un aviso y no falla. Instrucciones completas en [`docs/ONLINE_CLOUDFLARE.md`](docs/ONLINE_CLOUDFLARE.md).
+
+### Probar el servidor online en local
+
+```bash
+cd server
+npm install
+npm run typecheck
+npm run dev          # http://127.0.0.1:8787 (Wrangler + Durable Objects locales)
+```
+
+En el juego: **Multijugador Online → URL del Worker → `http://127.0.0.1:8787` → Guardar URL**. Abre dos pestañas para emparejar o jugar una sala privada.
 
 ## Estado y pendientes
 
-Consulta [`PENDIENTE.md`](PENDIENTE.md) para la lista honesta de lo que queda por hacer (passing/contra, cambio de lado, dos bolas/portales, 2v2 local con dos humanos, árbol de habilidades, equipo completo, extras P2P, tabla global de ranked en pantalla, etc.).
+Consulta [`PENDIENTE.md`](PENDIENTE.md) para la lista honesta de lo que queda por hacer (mutadores dos bolas/portales, 2v2 local con dos humanos, árbol de habilidades, equipo completo, extras P2P, cuentas vinculadas, etc.).

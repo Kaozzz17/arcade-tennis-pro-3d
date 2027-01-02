@@ -360,6 +360,7 @@ const GOLPES_VALIDOS: readonly ShotType[] = [
   'drop',
   'volley',
   'smash',
+  'passing',
   'special',
 ];
 const CALIDADES_VALIDAS: readonly TimingQuality[] = [

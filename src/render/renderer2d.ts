@@ -1609,7 +1609,9 @@ export class Renderer2D {
                                 ? '#fca5a5'
                                 : ball.shotType === 'smash'
                                   ? '#fb923c'
-                                  : '#f8fafc';
+                                  : ball.shotType === 'passing'
+                                    ? '#e879f9'
+                                    : '#f8fafc';
       ctx.save();
       ctx.lineCap = 'butt';
       for (let i = 1; i < ball.trail.length; i += 1) {
@@ -1852,10 +1854,15 @@ export class Renderer2D {
     ctx.font = `700 ${13.5 * u}px Rajdhani, Segoe UI, sans-serif`;
     ctx.fillText(humano.name.toUpperCase(), px + 14 * u, py + 16 * u);
     const confianza = Math.round(humano.con);
+    const momentum = Math.round(match.momentum[humano.team]);
     ctx.textAlign = 'right';
     ctx.fillStyle = confianza >= 60 ? '#a3e635' : confianza >= 30 ? '#fbbf24' : '#f87171';
     ctx.font = `700 ${11 * u}px Rajdhani, Segoe UI, sans-serif`;
-    ctx.fillText(`CONFIANZA ${confianza}`, px + panelW - 14 * u, py + 16 * u);
+    ctx.fillText(
+      `CONF ${confianza} · MOM ${momentum}`,
+      px + panelW - 14 * u,
+      py + 16 * u,
+    );
 
     // Barra de estamina.
     const barX = px + 14 * u;
@@ -2086,14 +2093,20 @@ export class Renderer2D {
     if (match.phase !== 'rally' && match.phase !== 'serving') return;
     const s = match.score;
     if (s.matchOver) return;
+    const esBreak = match.isBreakPoint();
     const decisivo =
+      esBreak ||
       match.isMatchPoint() ||
       (s.isTiebreak && Math.max(s.tiebreakPoints[0], s.tiebreakPoints[1]) >= 8) ||
       (!s.isTiebreak && s.points[0] >= 3 && s.points[1] >= 3) ||
       (s.games[0] === s.games[1] && s.games[0] >= 4);
     if (!decisivo) return;
     const pulso = 0.7 + 0.3 * Math.sin(this.tiempo * 7);
-    const texto = match.isMatchPoint() ? '● PUNTO DE PARTIDO · NERVIOS' : '● PUNTO DECISIVO · NERVIOS';
+    const texto = match.isMatchPoint()
+      ? '● PUNTO DE PARTIDO · NERVIOS'
+      : esBreak
+        ? '● PUNTO DE BREAK · PRESIÓN EN EL SAQUE'
+        : '● PUNTO DECISIVO · NERVIOS';
     ctx.save();
     ctx.font = `800 ${10.5 * u}px Rajdhani, Segoe UI, sans-serif`;
     const anchoTxt = ctx.measureText(texto).width + 22 * u;
