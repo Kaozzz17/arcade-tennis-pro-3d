@@ -89,6 +89,11 @@ type VistaRetro =
   | 'dilema'
   | 'resumen';
 
+export type SeccionCarreraRetro = Extract<
+  VistaRetro,
+  'calendario' | 'contactos' | 'entrenamiento' | 'equipo' | 'lifestyle' | 'patrocinios' | 'coach' | 'stats'
+>;
+
 type TipoMinijuego = 'contacto' | 'descanso' | 'dianas' | 'voleas' | 'saques' | 'slices' | 'entrevista';
 
 interface MinijuegoActivo {
@@ -184,7 +189,7 @@ export class CarreraRetroUI {
     return this.estado;
   }
 
-  mostrar(): void {
+  mostrar(vistaInicial?: SeccionCarreraRetro): void {
     this.estado = cargarCarreraRetro();
     this.activo = true;
     this.mensaje = '';
@@ -204,7 +209,7 @@ export class CarreraRetroUI {
       };
       this.vista = 'crear';
     } else {
-      this.vista = 'hub';
+      this.vista = vistaInicial ?? 'hub';
     }
     this.root.classList.add('active');
     this.render();

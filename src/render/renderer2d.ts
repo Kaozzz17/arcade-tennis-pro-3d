@@ -38,13 +38,13 @@ interface TemaEscenario {
 const TEMAS_ESCENARIO: Record<EscenarioId, TemaEscenario> = {
   dura: {
     nombre: 'PISTA DURA',
-    cieloArriba: '#04101f',
-    cieloAbajo: '#0a2342',
-    pista: '#416fa5',
-    exterior: '#48add0',
+    cieloArriba: '#176a9b',
+    cieloAbajo: '#58bce8',
+    pista: '#1686cf',
+    exterior: '#43b7e5',
     lineas: '#ffffff',
     luz: '#ffe9b0',
-    foco: 0.12,
+    foco: 0.06,
     noche: false,
     particulasClima: 'despejado',
   },
@@ -62,10 +62,10 @@ const TEMAS_ESCENARIO: Record<EscenarioId, TemaEscenario> = {
   },
   hierba: {
     nombre: 'HIERBA',
-    cieloArriba: '#04150c',
-    cieloAbajo: '#0c2c1a',
-    pista: '#2f8f45',
-    exterior: '#1b5b36',
+    cieloArriba: '#286d32',
+    cieloAbajo: '#72aa48',
+    pista: '#329d43',
+    exterior: '#286f36',
     lineas: '#ffffff',
     luz: '#d9ffd0',
     foco: 0.1,
@@ -219,7 +219,7 @@ export class Renderer2D {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private fondo: HTMLCanvasElement;
-  /** Resolución lógica adaptable: 16:9 en escritorio y vertical en móvil. */
+  /** Resolución lógica vertical, adaptada a la altura en escritorio y móvil. */
   private static readonly BASE_W = 640;
   private static readonly BASE_H = 360;
   private ancho = Renderer2D.BASE_W;
@@ -411,9 +411,10 @@ export class Renderer2D {
     this.ventanaW = vw;
     this.ventanaH = vh;
     const aspecto = vw / vh;
-    this.ancho = aspecto >= 1 ? Math.round(360 * aspecto) : 360;
-    this.alto = aspecto >= 1 ? 360 : Math.round(360 / aspecto);
-    // El buffer conserva pixel-art nítido y llena el aspecto real de móvil o PC.
+    // Retro Slam se diseña en vertical. En móvil se adapta a la altura disponible;
+    // en escritorio conserva un marco vertical en vez de estirar la pista a 16:9.
+    this.ancho = 360;
+    this.alto = aspecto < 1 ? Math.round(360 / aspecto) : 640;
     // Se cuantiza al píxel físico (devicePixelRatio) para que el escalado sea nítido.
     const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
     this.canvas.width = this.ancho;
@@ -956,7 +957,7 @@ export class Renderer2D {
     const ctx = this.ctx;
     const W = this.ancho;
     const H = this.alto;
-    // El buffer lógico siempre es 640×360; el DPR solo cuantiza el tamaño CSS.
+    // El buffer lógico es vertical; el DPR solo cuantiza el tamaño CSS.
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
@@ -2357,8 +2358,8 @@ export class Renderer2D {
       const a = match.actors.find((x) => x.team === team);
       return (a?.name ?? (team === 0 ? 'JUGADOR' : 'RIVAL')).toUpperCase().slice(0, 14);
     };
-    const ancho = Math.min(270 * u, W - 16 * u);
-    const alto = 44 * u;
+    const ancho = Math.max(0, W - 16 * u);
+    const alto = 52 * u;
     const x = 8 * u;
     const y = 8 * u;
     ctx.save();
@@ -2379,7 +2380,7 @@ export class Renderer2D {
         ? 'EXHIBICIÓN'
         : match.config.context === 'historia'
           ? 'HISTORIA'
-          : 'ROUND 1')
+          : 'RONDA 1')
     )
       .toUpperCase()
       .slice(0, 23);
@@ -2392,19 +2393,25 @@ export class Renderer2D {
     if (score.isTiebreak) {
       ctx.fillStyle = '#a3e635';
       ctx.textAlign = 'right';
-      ctx.fillText('TIE-BREAK', x + ancho - 6 * u, y + 8 * u);
+      ctx.fillText('DESEMPATE', x + ancho - 6 * u, y + 8 * u);
     }
 
     const filas: Array<{ team: 0 | 1; nombre: string; sets: number; games: number; pts: string; color: string }> = [
       { team: 0, nombre: nombreEquipo(0), sets: score.sets[0], games: score.games[0], pts: p0, color: '#a3e635' },
       { team: 1, nombre: nombreEquipo(1), sets: score.sets[1], games: score.games[1], pts: p1, color: '#38bdf8' },
     ];
+    ctx.fillStyle = '#aebfca';
+    ctx.font = `700 ${6.5 * u}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('SETS', x + ancho - 89 * u, y + 17 * u);
+    ctx.fillText('JUEGOS', x + ancho - 56 * u, y + 17 * u);
+    ctx.fillText('PUNTOS', x + ancho - 21 * u, y + 17 * u);
     filas.forEach((f, idx) => {
-      const fy = y + (20 + idx * 12) * u;
+      const fy = y + (28 + idx * 13) * u;
       const sirve = score.serverTeam === f.team && !score.matchOver;
       if (sirve) {
         ctx.fillStyle = 'rgba(255,255,255,0.1)';
-        ctx.fillRect(x + 2 * u, fy - 5 * u, ancho - 4 * u, 10 * u);
+        ctx.fillRect(x + 2 * u, fy - 5 * u, ancho - 4 * u, 11 * u);
       }
       ctx.fillStyle = f.color;
       ctx.beginPath();
@@ -2415,17 +2422,17 @@ export class Renderer2D {
         ctx.fillRect(x + 11 * u, fy - u, 2 * u, 2 * u);
       }
       ctx.fillStyle = '#f1f5f9';
-      ctx.font = `700 ${9 * u}px Rajdhani, Segoe UI, sans-serif`;
+      ctx.font = `700 ${10 * u}px Rajdhani, Segoe UI, sans-serif`;
       ctx.textAlign = 'left';
-      ctx.fillText(f.nombre, x + 16 * u, fy + 1, Math.max(34 * u, ancho - 112 * u));
+      ctx.fillText(f.nombre, x + 16 * u, fy + 1, Math.max(34 * u, ancho - 116 * u));
       ctx.textAlign = 'center';
       ctx.fillStyle = '#cbd5e1';
-      ctx.font = `700 ${10 * u}px Rajdhani, Segoe UI, sans-serif`;
-      ctx.fillText(String(f.sets), x + ancho - 78 * u, fy + 1);
-      ctx.fillText(String(f.games), x + ancho - 51 * u, fy + 1);
+      ctx.font = `700 ${11 * u}px Rajdhani, Segoe UI, sans-serif`;
+      ctx.fillText(String(f.sets), x + ancho - 89 * u, fy + 1);
+      ctx.fillText(String(f.games), x + ancho - 56 * u, fy + 1);
       ctx.fillStyle = '#ffffff';
-      ctx.font = `800 ${11 * u}px Rajdhani, Segoe UI, sans-serif`;
-      ctx.fillText(f.pts, x + ancho - 20 * u, fy + 1);
+      ctx.font = `800 ${12 * u}px Rajdhani, Segoe UI, sans-serif`;
+      ctx.fillText(f.pts, x + ancho - 21 * u, fy + 1);
     });
     ctx.restore();
   }
@@ -2458,7 +2465,7 @@ export class Renderer2D {
     ctx.font = `800 ${9 * u}px Rajdhani, Segoe UI, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('ENERGY', W / 2, y + alto / 2);
+    ctx.fillText('ENERGÍA', W / 2, y + alto / 2);
     ctx.restore();
   }
   /** Aviso de punto decisivo (nervios): se muestra bajo el marcador. */

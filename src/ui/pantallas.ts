@@ -6,6 +6,7 @@ import {
   getPlayerEntry,
   roundLabel,
 } from '../career/carrera';
+import { cargarCarreraRetro, nivelEstrella } from '../career/retro';
 import {
   AI_STYLE_LABELS,
   CLIMAS,
@@ -77,6 +78,7 @@ import {
   loadMinigameRecords,
   type MinijuegoId,
 } from './drills';
+import type { SeccionCarreraRetro } from './carreraRetroUi';
 
 export interface QuickDraft {
   opponentPresetId: string;
@@ -127,7 +129,7 @@ export interface UIState {
 export interface ScreenActions {
   navigate: (screen: ScreenId) => void;
   abrirOnline: () => void;
-  abrirCarreraRetro: () => void;
+  abrirCarreraRetro: (vista?: SeccionCarreraRetro) => void;
   startQuickMatch: () => void;
   updateQuickDraft: (patch: Partial<QuickDraft>) => void;
   createCareer: (payload: {
@@ -346,40 +348,116 @@ export class ScreenManager {
   private renderPrincipal(state: UIState, actions: ScreenActions): void {
     const hasCareer = Boolean(state.career);
     const p = getPlayerEntry(state.career);
+    const carreraRetro = cargarCarreraRetro();
+    const nivel = carreraRetro ? nivelEstrella(carreraRetro.seguidores) : 1;
+    const energia = carreraRetro?.energia ?? 100;
+    const monedas = carreraRetro?.monedas ?? 700;
+    const seguidoresNivel = [0, 500, 2000, 6000, 15000][nivel - 1] ?? 0;
+    const seguidoresSiguiente = [500, 2000, 6000, 15000, 15000][nivel - 1] ?? 15000;
+    const progresoEstrella = carreraRetro
+      ? seguidoresSiguiente > seguidoresNivel
+        ? Math.min(
+            100,
+            Math.round(
+              ((carreraRetro.seguidores - seguidoresNivel) /
+                (seguidoresSiguiente - seguidoresNivel)) *
+              100,
+            ),
+          )
+        : 100
+      : 12;
     this.root.innerHTML = `
-      <div class="menu-backdrop hero-mode">
-        <div class="hero-stack">
-          <div class="hero-eyebrow">CIRCUITO AURORA · TENIS ARCADE RETRO · RATÓN Y TÁCTIL</div>
-          <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO</span></h1>
-          <p class="hero-subtitle">
-            Ritmo por fases con pausa total: cuando la bola te llega el partido se congela.
-            Arrastra hacia atrás para apuntar y cargar, y toca la bola grande para elegir efecto.
-          </p>
-          <div class="hero-actions">
-            <button type="button" class="btn btn-primary btn-lg" data-nav="rapido">▶ Jugar rápido</button>
-            <button type="button" class="btn btn-gold btn-lg" data-action="abrirCarreraRetro">🏆 Carrera · Camino al Nº1</button>
-            <button type="button" class="btn btn-cyan btn-lg" data-nav="multijugador">🌐 Multijugador · Online y P2P</button>
-            <button type="button" class="btn btn-lg" data-nav="entrenar">🎯 Entrenamiento</button>
-            <button type="button" class="btn btn-lg" data-nav="ajustes">⚙ Ajustes</button>
+      <div class="retro-launcher-shell">
+        <main class="retro-device" aria-label="Menú principal">
+          <div class="retro-device-screen">
+            <div class="retro-device-status">
+              <span>◀ CIRCUITO</span>
+              <span>● ${monedas}</span>
+              <span>SEM ${carreraRetro?.semana ?? 1}/40</span>
+              <span>▰ 100%</span>
+            </div>
+            <div class="retro-device-brand">
+              <span class="retro-brand-signal">▮▮▮ ATP</span>
+              <strong>ARCADE SLAM</strong>
+              <span>▰</span>
+            </div>
+            <div class="retro-app-grid" aria-label="Secciones">
+              <button type="button" class="retro-app-icon" data-nav="ajustes">
+                <span class="retro-app-glyph">⚙</span><span>AJUSTES</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="calendario">
+                <span class="retro-app-glyph">▦</span><span>CALENDARIO</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-nav="rapido">
+                <span class="retro-app-glyph">🎾</span><span>PARTIDOS</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="patrocinios">
+                <span class="retro-app-glyph">✦</span><span>PATROCINIOS</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="calendario">
+                <span class="retro-app-glyph">🏁</span><span>CIRCUITO</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="equipo">
+                <span class="retro-app-glyph">🎾</span><span>EQUIPO</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="contactos">
+                <span class="retro-app-glyph">☎</span><span>CONTACTOS</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="lifestyle">
+                <span class="retro-app-glyph">▤</span><span>ESTILO DE VIDA</span>
+              </button>
+              <button type="button" class="retro-app-icon" data-action="abrirCarreraRetro" data-retro-vista="lifestyle">
+                <span class="retro-app-glyph">●●●</span><span>REDES</span>
+              </button>
+            </div>
+            <div class="retro-device-meters">
+              <div class="retro-device-meter">
+                <span>NIVEL ESTRELLA ${nivel}</span>
+                <div class="retro-device-track"><i style="width:${progresoEstrella}%"></i></div>
+              </div>
+              <div class="retro-device-meter">
+                <span>ENERGÍA <b>${energia}%</b></span>
+                <div class="retro-device-track retro-energy-track"><i style="width:${energia}%"></i></div>
+              </div>
+            </div>
+            <div class="retro-device-actions">
+              <button type="button" class="retro-small-action" data-nav="entrenar">
+                <span>★</span><b>ENTRENAR</b>
+              </button>
+              <button type="button" class="retro-small-action" data-action="abrirCarreraRetro">
+                <span>⚡</span><b>BEBIDAS</b>
+              </button>
+              <button type="button" class="retro-play-action" data-nav="rapido">
+                JUGAR <span>●</span>
+              </button>
+            </div>
+            <details class="retro-more-modes">
+              <summary>MÁS MODOS Y OPCIONES</summary>
+              <div>
+                <button type="button" data-nav="multijugador">Multijugador online y P2P</button>
+                <button type="button" data-nav="historia">Modo historia</button>
+                <button type="button" data-nav="ranked">Clasificación</button>
+                <button type="button" data-nav="logros">Logros</button>
+                <button type="button" data-nav="album">Tenistas</button>
+                <button type="button" data-nav="como_jugar">Cómo jugar</button>
+                <button type="button" data-nav="casa">Carrera clásica</button>
+                <button type="button" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
+                  ${hasCareer ? `Carrera clásica · #${p?.rank ?? 250}` : 'Crear carrera clásica'}
+                </button>
+                ${hasCareer ? `<button type="button" data-nav="ranking">Ranking ATP</button>` : ''}
+              </div>
+            </details>
           </div>
-          <div class="hero-footer-links">
-            <button type="button" class="btn btn-sm" data-nav="historia">Modo Historia · El Último Set</button>
-            <button type="button" class="btn btn-sm" data-nav="ranked">Ranked local</button>
-            <button type="button" class="btn btn-sm" data-nav="logros">Logros y reto diario</button>
-            <button type="button" class="btn btn-sm" data-nav="album">Álbum de rivales</button>
-            <button type="button" class="btn btn-sm" data-nav="como_jugar">Controles y tutorial</button>
-            <button type="button" class="btn btn-sm" data-nav="casa">Casa · Carrera clásica</button>
-            <button type="button" class="btn btn-sm" data-nav="${hasCareer ? 'carrera' : 'crear_jugador'}">
-              ${hasCareer ? `Carrera clásica · #${p?.rank ?? 250}` : 'Crear carrera clásica'}
-            </button>
-            ${hasCareer ? `<button type="button" class="btn btn-sm" data-nav="ranking">Ranking ATP</button>` : ''}
-          </div>
-        </div>
+        </main>
       </div>
     `;
     this.bindNav(actions);
     this.root.querySelector('[data-action="abrirOnline"]')?.addEventListener('click', actions.abrirOnline);
-    this.root.querySelector('[data-action="abrirCarreraRetro"]')?.addEventListener('click', actions.abrirCarreraRetro);
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="abrirCarreraRetro"]').forEach((boton) => {
+      boton.addEventListener('click', () =>
+        actions.abrirCarreraRetro(boton.dataset.retroVista as SeccionCarreraRetro | undefined),
+      );
+    });
   }
 
   private renderRapido(state: UIState, actions: ScreenActions): void {

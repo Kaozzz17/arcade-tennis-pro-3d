@@ -142,7 +142,7 @@ import { ControladorHistoria } from './ui/historiaUi';
 import { MatchHUD } from './ui/hud';
 import { PanelPostPartido, SecuenciaPrePartido } from './ui/inmersionUi';
 import { OnlineUI } from './ui/onlineUi';
-import { CarreraRetroUI } from './ui/carreraRetroUi';
+import { CarreraRetroUI, type SeccionCarreraRetro } from './ui/carreraRetroUi';
 import {
   dificultadTorneo,
   felicidadInicialPartido,
@@ -593,7 +593,7 @@ class ArcadeTennisApp {
     this.actions = {
       navigate: (screen) => this.navigate(screen),
       abrirOnline: () => this.abrirOnline(),
-      abrirCarreraRetro: () => this.abrirCarreraRetro(),
+      abrirCarreraRetro: (vista) => this.abrirCarreraRetro(vista),
       startQuickMatch: () => this.startQuickMatch(),
       updateQuickDraft: (patch) => {
         this.uiState.quickDraft = { ...this.uiState.quickDraft, ...patch };
@@ -1848,7 +1848,7 @@ class ArcadeTennisApp {
 
   /* ==================== CARRERA RETRO SLAM ==================== */
 
-  private abrirCarreraRetro(): void {
+  private abrirCarreraRetro(vistaInicial?: SeccionCarreraRetro): void {
     this.audio.playUiClick('click');
     this.drillRunner.stop();
     if (!this.activeMatch) {
@@ -1859,7 +1859,7 @@ class ArcadeTennisApp {
     if (this.historia.estaAbierto) this.historia.cerrar();
     this.screens.hide();
     if (this.onlineUi.estaActivo) this.onlineUi.ocultar();
-    this.retroUi.mostrar();
+    this.retroUi.mostrar(vistaInicial);
   }
 
   private iniciarPartidoRetro(
