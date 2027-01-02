@@ -60,3 +60,21 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: server
           command: deploy
+
+      - name: Verificar salud del Worker
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          WORKER_URL: ${{ vars.VITE_ONLINE_URL }}
+        run: |
+          URL="${WORKER_URL:-https://arcade-tennis-online.nade4codaw.workers.dev}"
+          for intento in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 15 "$URL/api/salud"; then
+              echo ""
+              echo "Worker saludable en $URL"
+              exit 0
+            fi
+            echo "Intento $intento fallido; reintentando en 4 s…"
+            sleep 4
+          done
+          echo "El Worker no respondió a la comprobación de salud."
+          exit 1

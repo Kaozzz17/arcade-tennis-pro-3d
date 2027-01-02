@@ -4,7 +4,7 @@ Juego de tenis **arcade 2D pixel art** para navegador, con **TypeScript estricto
 
 **Enlace jugable:** https://kaozzz17.github.io/arcade-tennis-pro-3d/
 
-> **Multijugador online**: el cliente funciona sin servidor (modo offline + P2P). Para partida rápida mundial, ranked global con ELO en servidor y salas por código, despliega `server/` y pega la URL del Worker en la pantalla **Multijugador Online**, o define la variable `VITE_ONLINE_URL`. Guía paso a paso: [`docs/ONLINE_CLOUDFLARE.md`](docs/ONLINE_CLOUDFLARE.md).
+> **Multijugador online**: el cliente funciona sin servidor (modo offline + P2P). Para partida rápida mundial, ranked global con ELO en servidor y salas por código, el Worker de este repositorio está desplegado en **https://arcade-tennis-online.nade4codaw.workers.dev** y su URL se inyecta en el build mediante la variable `VITE_ONLINE_URL`. También puedes pegar otra URL en la pantalla **Multijugador Online**. Guía paso a paso: [`docs/ONLINE_CLOUDFLARE.md`](docs/ONLINE_CLOUDFLARE.md).
 
 ![Menú principal](docs/capturas/menu.png)
 
