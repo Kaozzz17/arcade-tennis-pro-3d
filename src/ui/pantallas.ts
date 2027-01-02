@@ -352,8 +352,8 @@ export class ScreenManager {
           <div class="hero-eyebrow">CIRCUITO AURORA · TENIS ARCADE RETRO · RATÓN Y TÁCTIL</div>
           <h1 class="hero-title">ARCADE<br/>TENNIS <span>PRO</span></h1>
           <p class="hero-subtitle">
-            Ritmo rápido, peloteo profundo y control total arrastrando el dedo o el ratón:
-            tira hacia atrás para cargar, apunta y toca la bola para elegir efecto.
+            Ritmo por fases con pausa total: cuando la bola te llega el partido se congela.
+            Arrastra hacia atrás para apuntar y cargar, y toca la bola grande para elegir efecto.
           </p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary btn-lg" data-nav="rapido">▶ Jugar rápido</button>
@@ -1613,29 +1613,25 @@ export class ScreenManager {
           <div class="screen-body">
             <div class="inline-note">
               <strong>Controles unificados de ratón y táctil (Pointer Events). Sin mando/Gamepad.</strong>
-              El tenista corre automáticamente hacia la bola según su atributo Velocidad.
+              El tenista corre automáticamente hacia la bola según su atributo Velocidad. En cuanto la bola llega a tu posición, el partido se detiene por completo: no corre el reloj ni se mueve el rival y puedes apuntar con calma.
             </div>
             <div class="data-table-wrap">
               <table class="data-table">
                 <thead><tr><th>Acción</th><th>Ratón / Táctil</th></tr></thead>
                 <tbody>
-                  <tr><td>Moverse hacia la bola</td><td>Automático (Velocidad + Físico + energía). El swipe arriba rápido fuera de la bola sube a la red para volear.</td></tr>
-                  <tr><td>Cargar potencia (pull-back)</td><td>Mantén pulsado y arrastra hacia abajo/atrás. La barra muestra la potencia; la zona verde/amarilla es el punto óptimo.</td></tr>
-                  <tr><td>Apuntar dirección</td><td>Mueve el puntero o el dedo a izquierda/derecha mientras arrastras. La mirilla muestra el punto de destino en la pista rival.</td></tr>
-                  <tr><td>Topspin</td><td>Toca la parte SUPERIOR de la bola (zona dorada de la corona de contacto).</td></tr>
-                  <tr><td>Slice / cortado</td><td>Toca el LATERAL izquierdo o derecho de la bola (zonas azules).</td></tr>
-                  <tr><td>Dejada / backspin</td><td>Toca la parte INFERIOR de la bola (zona rosa).</td></tr>
-                  <tr><td>Globo (lob)</td><td>Desliza hacia arriba sobre la bola (o toca arriba y desliza arriba).</td></tr>
-                  <tr><td>Golpe plano</td><td>Toca el CENTRO de la bola.</td></tr>
-                  <tr><td>Saque</td><td>Mantén pulsado para lanzar y suelta cuando el redondel/aguja esté en verde. Arrastra en horizontal para apuntar; la zona tocada elige plano, liftado o cortado.</td></tr>
-                  <tr><td>Subir a la red</td><td>Swipe rápido hacia arriba fuera de la bola: el jugador avanza hacia la red durante ~1 s.</td></tr>
-                  <tr><td>Teclado (alternativa)</td><td>WASD/flechas mover, J/K/U/L plano/liftado/cortado/globo, I passing, Shift esprintar, Espacio técnica, E estirada, V cámara, C Ojo de Halcón, ESC pausa.</td></tr>
+                  <tr><td>Correr hacia la bola</td><td>Automático (Velocidad + Físico + energía). Mientras la bola viaja hacia ti puedes deslizar hacia arriba para subir a la red y volear antes del bote.</td></tr>
+                  <tr><td>Fase 1 · Apuntar y potencia</td><td>Cuando la bola te llega, el partido se congela al 100% y no hay límite de tiempo. Mantén pulsado y arrastra hacia abajo/atrás: la distancia hacia atrás marca la potencia (corta = bola corta/suave; larga = fuerte/profunda) y la dirección izquierda/derecha se muestra con una flecha y una diana sobre la pista rival. Al soltar se fijan potencia y dirección y pasas a la Fase 2.</td></tr>
+                  <tr><td>Fase 2 · Impacto y efecto</td><td>El partido sigue congelado mientras una bola grande vuela hacia el punto de impacto. Toca o haz clic sobre la bola para golpear: parte SUPERIOR = topspin, LATERALES = slice/cortado, parte INFERIOR = backspin/dejada, CENTRO = plano. Deslizar hacia arriba sobre la bola = globo (lob). Solo entonces se reanuda el partido con la potencia y dirección de la Fase 1 más el efecto de la Fase 2.</td></tr>
+                  <tr><td>Fallo en Fase 2</td><td>Si dejas pasar la bola grande hasta el punto de impacto sin tocarla, sale un golpe débil y desviado y el partido se reanuda igualmente.</td></tr>
+                  <tr><td>Saque</td><td>También empieza en pausa total: mantén y arrastra hacia abajo para elegir potencia y dirección, y suelta. Después toca la bola grande de saque: centro = seguro dentro; arriba = topspin; lados o abajo = slice. Sin fallos injustos.</td></tr>
+                  <tr><td>Puntos de presión</td><td>En bola de partido, break point, tie-break o 40-40 la bola grande de la Fase 2 llega más rápida y más pequeña; tu atributo Concentración la hace más grande y más lenta.</td></tr>
+                  <tr><td>Teclado (alternativa de menús)</td><td>ESC pausa, V cámara, M silenciar. El juego de pista se controla con ratón o táctil.</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="inline-note">
-              <strong>Lectura de la pista:</strong> la corona alrededor de la bola muestra las cuatro zonas de efecto; la línea de arrastre, la barra de potencia y la mirilla aparecen mientras cargas. La sombra de la bola indica su altura real y el destello marca el bote exacto.
-              <strong>Energía:</strong> con stamina amarilla (&lt;55) rindes al 75% y con roja (&lt;25) al 50% en potencia, velocidad y efecto. <strong>Clutch:</strong> en bola de partido, break point o tie-break la bola llega más rápida y pequeña; la Concentración lo mitiga.
+              <strong>Lectura de la pista:</strong> la corona de colores alrededor de la bola grande marca las zonas de efecto (dorado arriba, azul en los lados, rosa abajo). La diana dorada de la Fase 1 indica el punto exacto de caída en la pista rival y la bola grande de la Fase 2 se acerca al aro de IMPACTO.
+              <strong>Energía:</strong> con stamina amarilla (&lt;55) rindes al 75% y con roja (&lt;25) al 50% en potencia, velocidad y efecto. <strong>Clutch:</strong> en bola de partido, break point, tie-break o 40-40 la bola grande llega más rápida y pequeña; la Concentración lo mitiga.
             </div>
           </div>
         </div>

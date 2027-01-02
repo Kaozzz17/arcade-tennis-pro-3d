@@ -1,7 +1,7 @@
 import { COURT } from '../core/constants';
 import { solveBallisticShot } from './physics';
 import { TennisMatch } from './partido';
-import type { MatchEvent } from './partido';
+import type { MatchEvent, OpcionesGolpeFase, OpcionesSaqueFase } from './partido';
 import {
   ChoqueTecnicas,
   ESPIRITU,
@@ -17,7 +17,7 @@ import {
   type TecnicaEnVuelo,
   type TecnicaId,
 } from './arcade';
-import type { GameInputState, MatchConfig, MatchSummary } from '../types/game';
+import type { GameInputState, MatchConfig, MatchSummary, ShotType } from '../types/game';
 
 export type EventoArcade =
   | {
@@ -349,6 +349,43 @@ export class PartidaArcade {
     this.match.step(dt, entrada, inputRemoto);
     this.procesarEventosMotor();
     this.postPaso(dt);
+  }
+
+  /** Ejecuta el golpe de fondo resuelto por las fases Retro Slam (partido congelado). */
+  ejecutarGolpeFases(opciones: OpcionesGolpeFase): boolean {
+    this.faseAnterior = this.match.phase;
+    const ok = this.match.ejecutarGolpeFases(opciones);
+    if (!ok) return false;
+    if (this.tecnicasActivas) {
+      this.procesarEventosMotor();
+      this.postPaso(0);
+    } else {
+      for (const ev of this.match.drainEvents()) {
+        if (ev.type === 'hit' && ev.shot === 'special') continue;
+        this.eventos.push(ev);
+      }
+    }
+    this.faseAnterior = this.match.phase;
+    return true;
+  }
+
+  /** Ejecuta el saque resuelto por las fases Retro Slam (sin faltas injustas). */
+  ejecutarSaqueFases(shotType: ShotType, opciones: OpcionesSaqueFase): boolean {
+    const server = this.match.getServerActor();
+    if (this.match.phase !== 'serving' || server.controller !== 'human') return false;
+    this.faseAnterior = this.match.phase;
+    this.match.executeServe(server, shotType, 'perfecto', 0, opciones);
+    if (this.tecnicasActivas) {
+      this.procesarEventosMotor();
+      this.postPaso(0);
+    } else {
+      for (const ev of this.match.drainEvents()) {
+        if (ev.type === 'hit' && ev.shot === 'special') continue;
+        this.eventos.push(ev);
+      }
+    }
+    this.faseAnterior = this.match.phase;
+    return true;
   }
 
   private prepareRivalTecnicas(): void {

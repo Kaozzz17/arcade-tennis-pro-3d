@@ -15,6 +15,7 @@ El juego incluye un **servidor autoritativo** en la carpeta [`server/`](../serve
 ## 1. Qué hay implementado
 
 - **Sala por partida** (`SalaPartida`): una Durable Object por código de sala. Simula con el mismo motor determinista (`src/engine/partidaArcade.ts`, `partida.ts`, `physics.ts`), a 25 Hz.
+- **Fases Retro Slam también en online**: cuando la bola llega a un jugador (o le toca sacar), el servidor congela el partido (no avanza la simulación) y le envía la fase `apuntar`; tras recibir potencia/dirección pasa a `impacto` y espera el efecto elegido. El rival ve la pausa total con el aviso de espera. Solo al resolverse el golpe/saque se reanuda la simulación autoritativa.
 - **Lobby global** (`Lobby`): emparejamiento por modo/nivel/región, ranked con ELO en servidor (K=40 las 10 primeras partidas, K=32 después), clasificación mundial, historial de perfiles y creación de salas.
 - **Partida rápida mundial**: empareja por región si hay rival y por ELO/tiempo de espera; formato configurable (Individuales; dobles 2v2 con compañero IA en salas privadas).
 - **Ranked online**: estadísticas igualadas, sin técnicas arcade, ELO y clasificación guardados en Durable Object Storage.
@@ -118,7 +119,8 @@ Si los secretos no existen, el workflow no falla: muestra un aviso y se salta el
 | GET (WS) | `/api/ws/buscar?modo=rapida\|ranked&id=&nombre=&region=&elo=&formatoId=&superficie=` | Emparejamiento mundial |
 | GET | `/api/ranking?id=` | Clasificación global y perfil propio |
 
-Mensajes servidor → cliente: `bienvenido`, `sala`, `inicio`, `estado` (snapshot), `fin`, `espera`, `emparejado`, `sin_rival`, `error`, `pong`.
+Mensajes servidor → cliente: `bienvenido`, `sala`, `inicio`, `estado` (snapshot), `fase` (estado de la fase Retro Slam activa o `null`), `fin`, `espera`, `emparejado`, `sin_rival`, `error`, `pong`.
+Mensajes cliente → servidor: `listo`, `input`, `fase_accion` (`apuntar` con potencia/dirección, `impacto` con efecto o `fallo`), `ping`.
 
 ## 5. Pruebas realizadas en local
 

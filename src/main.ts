@@ -43,6 +43,7 @@ import { defaultSettings, GameSettingsSchema } from './career/schemas';
 import { ProceduralAudioEngine } from './core/audio';
 import {
   AI_STYLE_LABELS,
+  COURT,
   DIFICULTADES,
   HAIR_PALETTE,
   QUICK_MATCH_PRESETS,
@@ -55,7 +56,7 @@ import {
   reiniciarBalanceDebug,
   type BalanceDebug,
 } from './core/debug';
-import { InputManager } from './core/input';
+import { InputManager, type GestoPointerFase } from './core/input';
 import {
   cargarMeta,
   descubrirRivalMeta,
@@ -85,6 +86,13 @@ import {
 import { ClienteRedP2P } from './core/red';
 import type { ErrorRed } from './core/red';
 import { ORDEN_TECNICAS, TECNICAS, esTecnicaId, type TecnicaId } from './engine/arcade';
+import {
+  FASE_RETRO,
+  SistemaFasesRetro,
+  debeCongelarGolpe,
+  esSwipeArriba,
+  type ResultadoFaseGolpe,
+} from './engine/fasesRetro';
 import { PartidaArcade, type EventoPartida, type OpcionesArcade } from './engine/partidaArcade';
 import { formatScoreSummary, TennisMatch } from './engine/partido';
 import { configurarMutadoresFisica } from './engine/physics';
@@ -145,8 +153,10 @@ import {
   type TorneoActivo,
 } from './career/retro';
 import type {
+  AccionFaseOnline,
   ClienteOnline,
   DatosPartidaOnline,
+  EstadoFaseOnline,
   MensajeOnline,
   ResultadoRankedOnline,
   SalaOnline,
@@ -296,6 +306,10 @@ class ArcadeTennisApp {
   private activeMatch: TennisMatch | null = null;
   private activeArcade: PartidaArcade | null = null;
   private activeMatchConfig: MatchConfig | null = null;
+  private readonly fasesRetro = new SistemaFasesRetro();
+  private aproximacionRedTimer = 0;
+  private faseOnline: EstadoFaseOnline | null = null;
+  private faseOnlineAccionEnviada = false;
   private paused = false;
   private lastTs = 0;
   private uiState: UIState;
@@ -1447,6 +1461,9 @@ class ArcadeTennisApp {
   }
 
   private reiniciarGrabacionYAnimos(): void {
+    this.fasesRetro.reiniciar();
+    this.aproximacionRedTimer = 0;
+    this.renderer.setVistaFasesRetro(null);
     this.grabacion = [];
     this.mejorPunto = [];
     this.mejorRally = 0;
@@ -1624,6 +1641,7 @@ class ArcadeTennisApp {
     if (this.postPartido.estaActivo) return;
     this.paused = !this.paused;
     if (this.paused) {
+      this.fasesRetro.cancelarGesto();
       this.input.setMatchControlsEnabled(false);
       this.uiState.screen = 'pausa';
       this.renderUI();
@@ -1940,6 +1958,8 @@ class ArcadeTennisApp {
     this.activeArcade = null;
     this.activeMatchConfig = null;
     this.ultimoPartidoOnline = false;
+    this.faseOnline = null;
+    this.faseOnlineAccionEnviada = false;
     this.paused = false;
     this.uiState.inActiveMatch = false;
     this.mpFinalizarInvitadoPendiente = false;
@@ -1993,6 +2013,8 @@ class ArcadeTennisApp {
     this.activeMatch = new TennisMatch(cfg);
     this.opcionesPartidoActual = { esCarreraInmersion: false, esHistoria: false };
     this.reiniciarGrabacionYAnimos();
+    this.faseOnline = null;
+    this.faseOnlineAccionEnviada = false;
     this.paused = false;
     this.uiState.inActiveMatch = true;
     this.mpInputRemoto = null;
@@ -2078,7 +2100,131 @@ class ArcadeTennisApp {
     }
   }
 
+  private enviarAccionFaseOnline(accion: AccionFaseOnline): void {
+    const sesion = this.online;
+    if (!sesion || sesion.finalizado) return;
+    sesion.cliente.enviar(accion);
+    this.faseOnlineAccionEnviada = true;
+  }
+
+  private aplicarFaseOnline(estado: EstadoFaseOnline | null): void {
+    const sesion = this.online;
+    const match = this.activeMatch;
+    const anterior = this.faseOnline;
+    this.faseOnline = estado;
+    if (!sesion || !match) {
+      if (this.fasesRetro.activa) this.fasesRetro.reiniciar();
+      this.faseOnlineAccionEnviada = false;
+      return;
+    }
+    if (!estado) {
+      if (this.fasesRetro.activa) this.fasesRetro.reiniciar();
+      this.faseOnlineAccionEnviada = false;
+      return;
+    }
+    const esMio = estado.asiento === sesion.asiento;
+    if (!esMio) {
+      if (this.fasesRetro.activa) this.fasesRetro.reiniciar();
+      this.faseOnlineAccionEnviada = false;
+      return;
+    }
+    const mediaPistaX =
+      match.config.mode === 'doubles' ? COURT.DOUBLES_HALF_X : COURT.SINGLES_HALF_X;
+    if (estado.fase === 'apuntar') {
+      if (!anterior || anterior.fase !== 'apuntar' || anterior.tipo !== estado.tipo) {
+        this.fasesRetro.iniciarFaseVisual(
+          estado.tipo,
+          match.score.serveBox,
+          mediaPistaX,
+          sesion.asiento,
+        );
+        this.onlineInputPendiente = crearEntradaNeutral();
+        this.onlineAcumEnvio = 0;
+      }
+      this.faseOnlineAccionEnviada = false;
+      return;
+    }
+    if (anterior?.fase === 'impacto' && this.fasesRetro.fase === 'impacto') return;
+    if (this.fasesRetro.fase !== 'apuntar' && this.fasesRetro.fase !== 'impacto') {
+      this.fasesRetro.iniciarFaseVisual(
+        estado.tipo,
+        match.score.serveBox,
+        mediaPistaX,
+        sesion.asiento,
+      );
+    }
+    this.fasesRetro.prepararImpactoVisual(
+      estado.duracion ?? FASE_RETRO.DURACION_IMPACTO,
+      estado.factorRadio ?? 1,
+      Boolean(estado.clutch),
+      estado.tipo,
+    );
+    this.faseOnlineAccionEnviada = false;
+  }
+
+  private actualizarFaseOnline(dt: number, gesto: GestoPointerFase): void {
+    const sesion = this.online;
+    const estado = this.faseOnline;
+    const match = this.activeMatch;
+    if (!sesion || !estado || !match) return;
+    if (estado.asiento !== sesion.asiento || this.faseOnlineAccionEnviada) return;
+    const faseLocal = this.fasesRetro.fase;
+
+    if (estado.fase === 'apuntar' && faseLocal === 'apuntar') {
+      if (
+        gesto.inicio ||
+        (gesto.presionado && !gesto.fin && !this.fasesRetro.arrastrando)
+      ) {
+        this.fasesRetro.punteroAbajo(match, gesto.inicioX, gesto.inicioY);
+      }
+      if (gesto.presionado) this.fasesRetro.punteroMover(match, gesto.x, gesto.y);
+      if (gesto.fin) {
+        const apuntado = this.fasesRetro.fijarApuntadoVisual(match, gesto.x, gesto.y);
+        if (apuntado) {
+          this.enviarAccionFaseOnline({
+            t: 'fase_accion',
+            accion: 'apuntar',
+            potencia: apuntado.potencia,
+            direccion: apuntado.direccion,
+          });
+        }
+      } else if (gesto.cancelado) {
+        this.fasesRetro.cancelarApuntado(match);
+      }
+      return;
+    }
+
+    if (estado.fase === 'impacto' && faseLocal === 'impacto') {
+      const geometria = this.fasesRetro.bolaGrande;
+      if (gesto.inicio) this.fasesRetro.impactoAbajo(gesto.inicioX, gesto.inicioY, geometria);
+      if (gesto.fin) {
+        const resultado = this.fasesRetro.impactoSoltar(gesto.x, gesto.y);
+        if (resultado) {
+          const efecto: 'flat' | 'topspin' | 'slice' | 'lob' | 'drop' =
+            resultado.shot === 'topspin' ||
+            resultado.shot === 'slice' ||
+            resultado.shot === 'lob' ||
+            resultado.shot === 'drop'
+              ? resultado.shot
+              : 'flat';
+          this.enviarAccionFaseOnline({ t: 'fase_accion', accion: 'impacto', efecto });
+          return;
+        }
+      } else if (gesto.cancelado) {
+        this.fasesRetro.impactoCancelar();
+      }
+      if (this.fasesRetro.fase === 'impacto' && !this.faseOnlineAccionEnviada) {
+        const fallo = this.fasesRetro.impactoActualizar(dt);
+        if (fallo) this.enviarAccionFaseOnline({ t: 'fase_accion', accion: 'fallo' });
+      }
+    }
+  }
+
   private alRecibirMensajeOnline(msg: MensajeOnline): void {
+    if (msg.t === 'fase') {
+      this.aplicarFaseOnline(msg.estado);
+      return;
+    }
     if (msg.t === 'estado') {
       if (!this.online || !this.activeMatch) return;
       const espejado = this.online.asiento === 1;
@@ -2761,6 +2907,12 @@ class ArcadeTennisApp {
   }
 
   private finalizarPartidoLocal(match: TennisMatch): void {
+    this.fasesRetro.reiniciar();
+    this.aproximacionRedTimer = 0;
+    this.faseOnline = null;
+    this.faseOnlineAccionEnviada = false;
+    this.renderer.setVistaFasesRetro(null);
+    this.renderer.setAvisoFaseOnline(null);
     const summary = match.buildSummary();
     const retroPendiente = this.retroPartidoPendiente;
     this.retroPartidoPendiente = null;
@@ -2948,6 +3100,173 @@ class ArcadeTennisApp {
     this.navigate('resultado');
   }
 
+  /* ==================== RETRO SLAM: FASES CON PAUSA TOTAL ==================== */
+
+  /** Las fases solo se aplican a partidas offline con jugador humano; nunca a multijugador/online. */
+  private esPartidaElegibleFases(): boolean {
+    const match = this.activeMatch;
+    const cfg = this.activeMatchConfig;
+    if (!match || !cfg) return false;
+    if (this.online) return false;
+    if (cfg.context === 'multijugador' || cfg.context === 'demo') return false;
+    const humano = match.getHumanActor();
+    return Boolean(humano && humano.team === 0);
+  }
+
+  private detectarInicioFase(match: TennisMatch): boolean {
+    if (this.fasesRetro.activa) return true;
+    if (match.phase === 'serving') {
+      const server = match.getServerActor();
+      const humano = match.getHumanActor();
+      if (humano && server.id === humano.id && server.controller === 'human') {
+        this.aproximacionRedTimer = 0;
+        this.fasesRetro.iniciarFase1(match, 'saque');
+        return true;
+      }
+      return false;
+    }
+    if (match.phase === 'rally' && debeCongelarGolpe(match)) {
+      this.aproximacionRedTimer = 0;
+      this.fasesRetro.iniciarFase1(match, 'golpe');
+      return true;
+    }
+    return false;
+  }
+
+  private puedeSubirRed(match: TennisMatch): boolean {
+    const humano = match.getHumanActor();
+    if (!humano || match.phase !== 'rally' || !match.ball.inPlay) return false;
+    if (match.ball.lastTeam === null || match.ball.lastTeam === humano.team) return false;
+    return true;
+  }
+
+  private crearEntradaAutoRun(match: TennisMatch, dt: number): GameInputState {
+    const entrada = crearEntradaNeutral();
+    if (this.aproximacionRedTimer > 0) {
+      this.aproximacionRedTimer = Math.max(0, this.aproximacionRedTimer - dt);
+      if (this.puedeSubirRed(match)) entrada.moveY = -1;
+    }
+    return entrada;
+  }
+
+  private pasoPartidaOffline(dt: number, entrada: GameInputState): EventoPartida[] {
+    if (this.activeArcade) {
+      this.activeArcade.step(dt, entrada);
+      return this.activeArcade.drainEvents();
+    }
+    const match = this.activeMatch;
+    if (!match) return [];
+    match.step(dt, entrada);
+    return match.drainEvents();
+  }
+
+  private procesarEventosPartidaOffline(eventos: EventoPartida[]): void {
+    this.procesarEventosMatch(eventos, false);
+    this.actualizarInmersionDurantePartido(eventos);
+    this.actualizarSonidosCancha();
+    this.registrarFotograma(eventos);
+    if (this.activeMatch && this.activeMatch.phase === 'match_over') {
+      this.finalizarPartidoLocal(this.activeMatch);
+    }
+  }
+
+  private ejecutarResultadoFase(resultado: ResultadoFaseGolpe): void {
+    const match = this.activeMatch;
+    if (!match) return;
+    let eventos: EventoPartida[];
+    if (resultado.tipo === 'saque') {
+      const opcionesSaque = {
+        potencia: resultado.potencia,
+        objetivoX: resultado.saqueObjetivoX ?? resultado.aimX,
+        objetivoY: resultado.saqueObjetivoY ?? resultado.aimY,
+      };
+      if (this.activeArcade) {
+        this.activeArcade.ejecutarSaqueFases(resultado.shot, opcionesSaque);
+        eventos = this.activeArcade.drainEvents();
+      } else {
+        const server = match.getServerActor();
+        match.executeServe(server, resultado.shot, resultado.calidad, 0, opcionesSaque);
+        eventos = match.drainEvents();
+      }
+    } else {
+      const opcionesGolpe = {
+        shotType: resultado.shot,
+        aimX: resultado.aimX,
+        aimY: resultado.aimY,
+        potencia: resultado.potencia,
+        calidad: resultado.calidad,
+        fallo: resultado.fallo,
+      };
+      if (this.activeArcade) {
+        this.activeArcade.ejecutarGolpeFases(opcionesGolpe);
+        eventos = this.activeArcade.drainEvents();
+      } else {
+        match.ejecutarGolpeFases(opcionesGolpe);
+        eventos = match.drainEvents();
+      }
+    }
+    this.procesarEventosPartidaOffline(eventos);
+  }
+
+  /** Bucle de juego offline: congelado en Fase 1/Fase 2; auto-run y peloteo en el resto. */
+  private actualizarPartidoConFases(dt: number, gesto: GestoPointerFase): void {
+    const match = this.activeMatch;
+    if (!match) return;
+    const fase = this.fasesRetro.fase;
+
+    if (fase === 'apuntar') {
+      if (
+        gesto.inicio ||
+        (gesto.presionado && !gesto.fin && !this.fasesRetro.arrastrando)
+      ) {
+        this.fasesRetro.punteroAbajo(match, gesto.inicioX, gesto.inicioY);
+      }
+      if (gesto.presionado) this.fasesRetro.punteroMover(match, gesto.x, gesto.y);
+      if (gesto.fin) {
+        this.fasesRetro.punteroArriba(match, gesto.x, gesto.y);
+      } else if (gesto.cancelado) {
+        this.fasesRetro.cancelarApuntado(match);
+      }
+      return;
+    }
+
+    if (fase === 'impacto') {
+      const geometria = this.fasesRetro.bolaGrande;
+      if (gesto.inicio) {
+        this.fasesRetro.impactoAbajo(gesto.inicioX, gesto.inicioY, geometria);
+      }
+      if (gesto.fin) {
+        const resultado = this.fasesRetro.impactoSoltar(gesto.x, gesto.y);
+        if (resultado) this.ejecutarResultadoFase(resultado);
+      } else if (gesto.cancelado) {
+        this.fasesRetro.impactoCancelar();
+      }
+      if (this.fasesRetro.fase === 'impacto') {
+        const resultado = this.fasesRetro.impactoActualizar(dt);
+        if (resultado) this.ejecutarResultadoFase(resultado);
+      }
+      return;
+    }
+
+    // Fase de carrera automática: opcional swipe arriba para subir a la red.
+    if (
+      gesto.fin &&
+      this.puedeSubirRed(match) &&
+      esSwipeArriba(gesto.inicioX, gesto.inicioY, gesto.x, gesto.y)
+    ) {
+      this.aproximacionRedTimer = 0.95;
+    }
+
+    if (this.detectarInicioFase(match)) return;
+
+    const entrada = this.crearEntradaAutoRun(match, dt);
+    const eventos = this.pasoPartidaOffline(dt, entrada);
+    this.procesarEventosPartidaOffline(eventos);
+    if (this.activeMatch === match) {
+      this.detectarInicioFase(match);
+    }
+  }
+
   /* ==================== BUCLE PRINCIPAL ==================== */
 
   private readonly loop = (ts: number): void => {
@@ -2956,6 +3275,16 @@ class ArcadeTennisApp {
 
     // Contexto para la zona de contacto pointer: posición real de la bola en pantalla.
     this.renderer.asegurarTamano();
+    const conFases = this.esPartidaElegibleFases();
+    const faseOnlineActiva = Boolean(this.online && this.faseOnline);
+    const faseOnlineMia = faseOnlineActiva && this.online?.asiento === this.faseOnline?.asiento;
+    const usarModoFases = conFases || faseOnlineActiva;
+    this.input.setModoFases(usarModoFases);
+    if (!conFases && !faseOnlineActiva) {
+      if (this.fasesRetro.activa) this.fasesRetro.reiniciar();
+      this.renderer.setVistaFasesRetro(null);
+      this.renderer.setAvisoFaseOnline(null);
+    }
     if (this.activeMatch) {
       this.input.setContextoCombate({
         bola: this.renderer.obtenerBolaPantalla(this.activeMatch),
@@ -2965,7 +3294,10 @@ class ArcadeTennisApp {
       this.input.setContextoCombate({ bola: null, esSaque: false });
     }
     const padInput = this.input.poll();
-    this.renderer.setIndicadorPointer(this.activeMatch ? this.input.getIndicadorPointer() : null);
+    const gestoFases = this.input.getGestoFases();
+    this.renderer.setIndicadorPointer(
+      this.activeMatch && !usarModoFases ? this.input.getIndicadorPointer() : null,
+    );
     this.uiState.gamepadName = '';
 
     if (padInput.mutePressed) this.toggleMute();
@@ -2993,13 +3325,17 @@ class ArcadeTennisApp {
       if (!this.paused) {
         if (esOnline || esInvitado) {
           this.actualizarRenderInvitado();
-          if (!this.mpFinalizarInvitadoPendiente) {
+          if (esOnline && faseOnlineActiva) {
+            this.actualizarFaseOnline(dt, gestoFases);
+          } else if (!this.mpFinalizarInvitadoPendiente) {
             if (esOnline) this.enviarInputOnline(padInput, dt);
             else this.enviarInputInvitado(padInput);
           }
           if (this.mpFinalizarInvitadoPendiente) {
             this.finalizarPartidoInvitado();
           }
+        } else if (conFases) {
+          this.actualizarPartidoConFases(dt, gestoFases);
         } else {
           let inputRemoto: GameInputState | undefined;
           if (esMultijugador) {
@@ -3059,7 +3395,52 @@ class ArcadeTennisApp {
         if (!this.paused && !esInvitado) {
           this.audio.startMusic(momentoCaliente ? 'decisivo' : 'partido');
         }
-        this.renderer.render(partidoActual, dt, false, vista);
+        if (conFases) {
+          this.renderer.setVistaFasesRetro(this.paused ? null : this.fasesRetro.vista());
+          this.renderer.setAvisoFaseOnline(null);
+        } else if (faseOnlineActiva) {
+          if (this.paused) {
+            this.renderer.setVistaFasesRetro(null);
+            this.renderer.setAvisoFaseOnline(null);
+          } else if (faseOnlineMia) {
+            const mostrarVista = this.fasesRetro.fase !== 'en_juego';
+            this.renderer.setVistaFasesRetro(mostrarVista ? this.fasesRetro.vista() : null);
+            this.renderer.setAvisoFaseOnline(
+              mostrarVista
+                ? null
+                : {
+                    titulo: 'GOLPE ENVIADO',
+                    subtitulo: 'EL SERVIDOR REANUDA EL PARTIDO',
+                    color: '#a3e635',
+                  },
+            );
+          } else {
+            this.renderer.setVistaFasesRetro(null);
+            const estadoOnline = this.faseOnline;
+            this.renderer.setAvisoFaseOnline(
+              estadoOnline
+                ? {
+                    titulo:
+                      estadoOnline.fase === 'apuntar'
+                        ? 'RIVAL · FASE 1 · APUNTANDO'
+                        : 'RIVAL · FASE 2 · IMPACTO',
+                    subtitulo:
+                      estadoOnline.tipo === 'saque'
+                        ? 'SAQUE EN PAUSA TOTAL · ESPERA AL RIVAL'
+                        : 'PARTIDO CONGELADO · ESPERA AL RIVAL',
+                    color: estadoOnline.clutch ? '#f87171' : '#38bdf8',
+                  }
+                : null,
+            );
+          }
+        } else {
+          this.renderer.setVistaFasesRetro(null);
+          this.renderer.setAvisoFaseOnline(null);
+        }
+        const congelarRender =
+          faseOnlineActiva || (conFases && (this.fasesRetro.activa || this.paused));
+        const renderDt = congelarRender ? 0 : dt;
+        this.renderer.render(partidoActual, renderDt, false, vista);
         this.hud.update(partidoActual, dt, {
           muted: this.settings.muted,
           camera: this.settings.camera,

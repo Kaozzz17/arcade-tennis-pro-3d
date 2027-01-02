@@ -6,6 +6,7 @@
 import { CARGA_GOLPE, COURT, SAQUE, SURFACES } from '../core/constants';
 import type { IndicadorPointer } from '../core/input';
 import { TECNICAS, type TecnicaId } from '../engine/arcade';
+import { geometriaBolaGrande, type VistaFasesRetro } from '../engine/fasesRetro';
 import type { VistaArcade } from '../engine/partidaArcade';
 import { getFactorRadioPresion, getRadioBola, predictBallLanding } from '../engine/physics';
 import { formatTennisPoints, type TennisMatch } from '../engine/partido';
@@ -249,6 +250,8 @@ export class Renderer2D {
   private climaEfectivo: ClimaId = 'despejado';
   private ultimoBoteTotal = -1;
   private indicadorPointer: IndicadorPointer | null = null;
+  private vistaFases: VistaFasesRetro | null = null;
+  private avisoFaseOnline: { titulo: string; subtitulo: string; color: string } | null = null;
 
   private readonly alRedimensionar = (): void => this.resize();
 
@@ -285,6 +288,16 @@ export class Renderer2D {
   /** Indicador de arrastre/aim y zona de contacto activa del pointer. */
   setIndicadorPointer(indicador: IndicadorPointer | null): void {
     this.indicadorPointer = indicador;
+  }
+
+  /** Estado visual del sistema de fases Retro Slam (Fase 1 tirachinas y Fase 2 bola grande). */
+  setVistaFasesRetro(vista: VistaFasesRetro | null): void {
+    this.vistaFases = vista;
+  }
+
+  /** Aviso de pausa total cuando es el rival online quien está en su fase. */
+  setAvisoFaseOnline(aviso: { titulo: string; subtitulo: string; color: string } | null): void {
+    this.avisoFaseOnline = aviso;
   }
 
   setSurface(superficie: SurfaceId): void {
@@ -1063,6 +1076,33 @@ export class Renderer2D {
     // HUD dibujado en canvas.
     if (!isDemo) {
       this.dibujarHud(ctx, match, arcade);
+    }
+
+    // Overlay del sistema por fases Retro Slam (pausa total, tirachinas y bola grande).
+    if (!isDemo && this.vistaFases) {
+      this.dibujarFasesRetro(ctx, match, this.vistaFases, W, H);
+    } else if (!isDemo && this.avisoFaseOnline) {
+      const esc = H / 360;
+      ctx.save();
+      ctx.fillStyle = 'rgba(2,8,20,0.18)';
+      ctx.fillRect(0, 0, W, H);
+      this.dibujarBannerFase(
+        ctx,
+        W,
+        esc,
+        this.avisoFaseOnline.titulo,
+        this.avisoFaseOnline.subtitulo,
+        this.avisoFaseOnline.color,
+      );
+      this.dibujarLeyendaFase(
+        ctx,
+        W,
+        H,
+        esc,
+        'PARTIDO CONGELADO · ESPERA AL RIVAL PARA REANUDAR',
+        this.avisoFaseOnline.color,
+      );
+      ctx.restore();
     }
   }
 
@@ -1966,6 +2006,472 @@ export class Renderer2D {
     ctx.restore();
   }
 
+  /* ==================== OVERLAY RETRO SLAM (FASES) ==================== */
+
+  private dibujarFasesRetro(
+    ctx: CanvasRenderingContext2D,
+    match: TennisMatch,
+    vista: VistaFasesRetro,
+    W: number,
+    H: number,
+  ): void {
+    const esc = H / 360;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (vista.fase === 'en_juego') {
+      const humano = match.getHumanActor();
+      if (
+        match.phase === 'rally' &&
+        humano &&
+        match.ball.inPlay &&
+        match.ball.lastTeam !== null &&
+        match.ball.lastTeam !== humano.team
+      ) {
+        this.dibujarLeyendaFase(
+          ctx,
+          W,
+          H,
+          esc,
+          'AUTO-RUN · DESLIZA ↑ MIENTRAS LLEGA LA BOLA PARA SUBIR A LA RED',
+          '#a3e635',
+        );
+      }
+      ctx.restore();
+      return;
+    }
+
+    ctx.fillStyle = 'rgba(2,8,20,0.18)';
+    ctx.fillRect(0, 0, W, H);
+
+    if (vista.fase === 'apuntar') {
+      this.dibujarFaseApuntar(ctx, match, vista, W, H, esc);
+    } else {
+      this.dibujarFaseImpacto(ctx, vista, W, H, esc);
+    }
+    ctx.restore();
+  }
+
+  private dibujarBannerFase(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    esc: number,
+    titulo: string,
+    subtitulo: string,
+    color: string,
+  ): void {
+    const bw = Math.min(W - 40 * esc, 390 * esc);
+    const bh = 32 * esc;
+    const x = Math.round((W - bw) / 2);
+    const y = Math.round(54 * esc);
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,10,22,0.92)';
+    rectRedondeado(ctx, x, y, bw, bh, 8 * esc);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.5, 2 * esc);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.font = `800 ${11 * esc}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.fillText(titulo, W / 2, y + 11 * esc);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `600 ${8.5 * esc}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.fillText(subtitulo, W / 2, y + 23 * esc);
+    ctx.restore();
+  }
+
+  private dibujarLeyendaFase(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    H: number,
+    esc: number,
+    texto: string,
+    color: string,
+  ): void {
+    ctx.save();
+    const minX = 298 * esc;
+    const maxAncho = Math.max(160 * esc, W - minX - 8 * esc);
+    let tamFuente = 8.5 * esc;
+    ctx.font = `800 ${tamFuente}px Rajdhani, Segoe UI, sans-serif`;
+    let anchoTexto = ctx.measureText(texto).width;
+    const anchoUtil = Math.max(80 * esc, maxAncho - 18 * esc);
+    if (anchoTexto > anchoUtil) {
+      tamFuente = Math.max(5.5 * esc, tamFuente * (anchoUtil / anchoTexto));
+      ctx.font = `800 ${tamFuente}px Rajdhani, Segoe UI, sans-serif`;
+      anchoTexto = ctx.measureText(texto).width;
+    }
+    const bw = Math.min(maxAncho, anchoTexto + 18 * esc);
+    const bh = 20 * esc;
+    const x = Math.round(W - bw - 8 * esc);
+    const y = Math.round(H - bh - 6 * esc);
+    ctx.fillStyle = 'rgba(4,10,22,0.9)';
+    rectRedondeado(ctx, x, y, bw, bh, 6 * esc);
+    ctx.fill();
+    ctx.strokeStyle = conAlfa(color, 0.85);
+    ctx.lineWidth = Math.max(1, 1.5 * esc);
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(texto, x + bw / 2, y + bh / 2 + 0.5);
+    ctx.restore();
+  }
+
+  private dibujarDiana(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    radio: number,
+    color: string,
+    esc: number,
+  ): void {
+    ctx.save();
+    ctx.lineWidth = Math.max(2, 2.4 * esc);
+    ctx.strokeStyle = 'rgba(4,10,22,0.8)';
+    ctx.beginPath();
+    ctx.ellipse(px, py + 1.5 * esc, radio * 1.2, radio * 0.55, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(px, py, radio * 1.2, radio * 0.55, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(px, py, radio * 0.72, radio * 0.33, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px - radio * 1.7, py);
+    ctx.lineTo(px - radio * 1.35, py);
+    ctx.moveTo(px + radio * 1.35, py);
+    ctx.lineTo(px + radio * 1.7, py);
+    ctx.moveTo(px, py - radio * 0.95);
+    ctx.lineTo(px, py - radio * 0.68);
+    ctx.moveTo(px, py + radio * 0.68);
+    ctx.lineTo(px, py + radio * 0.95);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(px, py, radio * 0.18, radio * 0.09, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private dibujarFaseApuntar(
+    ctx: CanvasRenderingContext2D,
+    match: TennisMatch,
+    vista: VistaFasesRetro,
+    W: number,
+    H: number,
+    esc: number,
+  ): void {
+    const esSaque = vista.tipo === 'saque';
+    const color = esSaque ? '#38bdf8' : '#facc15';
+    this.dibujarBannerFase(
+      ctx,
+      W,
+      esc,
+      esSaque ? 'SAQUE · FASE 1 · PAUSA TOTAL' : 'FASE 1 · PAUSA TOTAL · APUNTA Y CARGA',
+      esSaque
+        ? 'Mantén y arrastra hacia atrás · izq/der = dirección del saque'
+        : 'Distancia hacia atrás = potencia · izquierda/derecha = dirección',
+      color,
+    );
+
+    const actorLocal =
+      match.actors.find((a) => a.team === vista.equipoHumano && a.controller === 'human') ??
+      match.actors.find((a) => a.team === vista.equipoHumano) ??
+      match.getHumanActor() ??
+      match.getServerActor();
+    const origen = this.proyectar(actorLocal.x, actorLocal.y, 1.1);
+    const destino = this.proyectar(vista.objetivoX, vista.objetivoY, 0);
+
+    // Línea/flecha discreta hacia el punto de caída y diana limpia en la pista rival.
+    ctx.save();
+    ctx.setLineDash([5 * esc, 4 * esc]);
+    ctx.lineWidth = Math.max(1.5, 2 * esc);
+    ctx.strokeStyle = 'rgba(4,10,22,0.72)';
+    ctx.beginPath();
+    ctx.moveTo(origen.x, origen.y + 1.5 * esc);
+    ctx.lineTo(destino.x, destino.baseY + 1.5 * esc);
+    ctx.stroke();
+    ctx.strokeStyle = conAlfa(color, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(origen.x, origen.y);
+    ctx.lineTo(destino.x, destino.baseY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const ang = Math.atan2(destino.baseY - origen.y, destino.x - origen.x);
+    const ah = 7 * esc;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(destino.x, destino.baseY);
+    ctx.lineTo(destino.x - Math.cos(ang - 0.5) * ah, destino.baseY - Math.sin(ang - 0.5) * ah);
+    ctx.lineTo(destino.x - Math.cos(ang + 0.5) * ah, destino.baseY - Math.sin(ang + 0.5) * ah);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    const radioDiana = 22 * esc * Math.max(0.6, destino.s);
+    this.dibujarDiana(ctx, destino.x, destino.baseY, radioDiana, color, esc);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${8 * esc}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.fillStyle = 'rgba(4,10,22,0.9)';
+    ctx.fillRect(
+      Math.round(destino.x - 24 * esc),
+      Math.round(destino.baseY + radioDiana * 0.72),
+      Math.round(48 * esc),
+      Math.round(10 * esc),
+    );
+    ctx.fillStyle = color;
+    ctx.fillText(esSaque ? 'SAQUE' : 'OBJETIVO', destino.x, destino.baseY + radioDiana * 0.72 + 5.5 * esc);
+    ctx.restore();
+
+    if (vista.arrastrando) {
+      const sx = vista.inicioX * W;
+      const sy = vista.inicioY * H;
+      const cx = vista.punteroX * W;
+      const cy = vista.punteroY * H;
+      const colorPot =
+        vista.potencia > 0.85 ? '#f87171' : vista.potencia >= 0.5 ? '#facc15' : '#a3e635';
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(4,10,22,0.75)';
+      ctx.lineWidth = Math.max(4, 7 * esc);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+      ctx.strokeStyle = colorPot;
+      ctx.lineWidth = Math.max(2, 3.5 * esc);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(3, 4.5 * esc), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = colorPot;
+      ctx.strokeStyle = '#04101f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(4, 6.5 * esc), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const barW = 118 * esc;
+      const barH = 9 * esc;
+      let bx = cx - barW / 2;
+      bx = limitar(bx, 8 * esc, W - barW - 8 * esc);
+      let by = cy + 18 * esc;
+      if (by + barH + 24 * esc > H - 32 * esc) by = cy - 30 * esc;
+      ctx.fillStyle = 'rgba(4,10,22,0.88)';
+      rectRedondeado(ctx, bx - 3 * esc, by - 3 * esc, barW + 6 * esc, barH + 6 * esc, 3 * esc);
+      ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(Math.round(bx), Math.round(by), Math.round(barW), Math.round(barH));
+      ctx.fillStyle = colorPot;
+      ctx.fillRect(
+        Math.round(bx),
+        Math.round(by),
+        Math.max(2, Math.round(barW * limitar(vista.potencia, 0, 1))),
+        Math.round(barH),
+      );
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `800 ${8.5 * esc}px Rajdhani, Segoe UI, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const dirTexto =
+        vista.direccion < -0.12
+          ? 'IZQUIERDA'
+          : vista.direccion > 0.12
+            ? 'DERECHA'
+            : 'CENTRO';
+      ctx.fillText(
+        `POTENCIA ${Math.round(vista.potencia * 100)}% · ${dirTexto}`,
+        bx + barW / 2,
+        by + barH + 10 * esc,
+      );
+      ctx.restore();
+    }
+
+    this.dibujarLeyendaFase(
+      ctx,
+      W,
+      H,
+      esc,
+      vista.arrastrando
+        ? 'SUELTA PARA FIJAR POTENCIA Y DIRECCIÓN Y PASAR A LA FASE 2'
+        : esSaque
+          ? 'MANTÉN PULSADO Y ARRASTRA HACIA ABAJO · IZQ/DER = DIRECCIÓN DEL SAQUE'
+          : 'MANTÉN PULSADO Y ARRASTRA HACIA ABAJO · IZQ/DER = DIRECCIÓN · SIN LÍMITE DE TIEMPO',
+      color,
+    );
+  }
+
+  private dibujarFaseImpacto(
+    ctx: CanvasRenderingContext2D,
+    vista: VistaFasesRetro,
+    W: number,
+    H: number,
+    esc: number,
+  ): void {
+    const esSaque = vista.tipo === 'saque';
+    const geom = vista.bolaGrande;
+    const bx = geom.x * W;
+    const by = geom.y * H;
+    const br = geom.r * W;
+    const ix = geom.impactoX * W;
+    const iy = geom.impactoY * H;
+    const color = vista.clutch ? '#f87171' : esSaque ? '#38bdf8' : '#facc15';
+
+    this.dibujarBannerFase(
+      ctx,
+      W,
+      esc,
+      esSaque ? 'SAQUE · FASE 2 · PAUSA TOTAL · TOCA LA BOLA' : 'FASE 2 · PAUSA TOTAL · TOCA LA BOLA',
+      vista.clutch
+        ? 'PUNTO DE PRESIÓN · BOLA MÁS RÁPIDA Y PEQUEÑA · CONCENTRACIÓN AYUDA'
+        : esSaque
+          ? 'Centro = seguro dentro · arriba = topspin · lados/abajo = slice · desliza ↑'
+          : 'Arriba topspin · lados slice · abajo dejada · centro plano · desliza ↑ globo',
+      color,
+    );
+
+    // Punto de impacto claro con anillo de progreso.
+    ctx.save();
+    ctx.lineWidth = Math.max(1, 3 * esc);
+    ctx.strokeStyle = 'rgba(148,163,184,0.3)';
+    ctx.beginPath();
+    ctx.arc(ix, iy, 27 * esc, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(ix, iy, 27 * esc, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - vista.progreso));
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 2 * esc);
+    ctx.beginPath();
+    ctx.arc(ix, iy, 12 * esc, 0, Math.PI * 2);
+    ctx.moveTo(ix - 19 * esc, iy);
+    ctx.lineTo(ix - 8 * esc, iy);
+    ctx.moveTo(ix + 8 * esc, iy);
+    ctx.lineTo(ix + 19 * esc, iy);
+    ctx.moveTo(ix, iy - 19 * esc);
+    ctx.lineTo(ix, iy - 8 * esc);
+    ctx.moveTo(ix, iy + 8 * esc);
+    ctx.lineTo(ix, iy + 19 * esc);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(ix, iy, 3.2 * esc, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${8.5 * esc}px Rajdhani, Segoe UI, sans-serif`;
+    ctx.fillStyle = 'rgba(4,10,22,0.9)';
+    ctx.fillRect(Math.round(ix - 28 * esc), Math.round(iy + 31 * esc), Math.round(56 * esc), Math.round(11 * esc));
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText('IMPACTO', ix, iy + 36.5 * esc);
+    ctx.restore();
+
+    // Estela de la bola grande acercándose.
+    for (let i = 3; i >= 1; i -= 1) {
+      const atras = Math.max(0, vista.progreso - i * 0.055);
+      if (atras >= vista.progreso) continue;
+      const g = geometriaBolaGrande(atras, vista.factorRadio, esSaque);
+      const gx = g.x * W;
+      const gy = g.y * H;
+      const gr = g.r * W;
+      ctx.fillStyle = `rgba(217,249,157,${0.16 - i * 0.035})`;
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    this.dibujarBolaGrandeFase(ctx, bx, by, br, esc, esSaque);
+
+    this.dibujarLeyendaFase(
+      ctx,
+      W,
+      H,
+      esc,
+      esSaque
+        ? 'CENTRO = SEGURO DENTRO · ARRIBA = TOPSPIN · LADOS/ABAJO = SLICE · ↑ = TOPSPIN'
+        : 'TOCA LA BOLA → ARRIBA: TOPSPIN · LADOS: SLICE · ABAJO: DEJADA · CENTRO: PLANO · ↑: GLOBO',
+      color,
+    );
+  }
+
+  private dibujarBolaGrandeFase(
+    ctx: CanvasRenderingContext2D,
+    bx: number,
+    by: number,
+    br: number,
+    esc: number,
+    esSaque: boolean,
+  ): void {
+    ctx.save();
+    // Sombra pixelada.
+    ctx.fillStyle = 'rgba(2,8,20,0.38)';
+    ctx.beginPath();
+    ctx.arc(bx + 3 * esc, by + 5 * esc, br + 3 * esc, 0, Math.PI * 2);
+    ctx.fill();
+    // Borde y cuerpo de la bola.
+    ctx.fillStyle = '#0b1020';
+    ctx.beginPath();
+    ctx.arc(bx, by, br + 2.5 * esc, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d9f99d';
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(132,204,22,0.65)';
+    ctx.beginPath();
+    ctx.arc(bx + br * 0.72, by + br * 0.72, br * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.beginPath();
+    ctx.arc(bx - br * 0.34, by - br * 0.36, br * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+    // Costuras blancas de tenis.
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = Math.max(2, br * 0.09);
+    ctx.beginPath();
+    ctx.arc(bx - br * 1.02, by, br * 1.2, -0.72, 0.72);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(bx + br * 1.02, by, br * 1.2, Math.PI - 0.72, Math.PI + 0.72);
+    ctx.stroke();
+    ctx.restore();
+
+    // Guías de zona alrededor de la bola grande.
+    const arco = (desde: number, hasta: number, color: string, grosor: number): void => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.5, grosor);
+      ctx.beginPath();
+      ctx.arc(bx, by, br + 5 * esc, desde, hasta);
+      ctx.stroke();
+    };
+    arco(-Math.PI * 0.74, -Math.PI * 0.26, '#facc15', 3.2 * esc);
+    arco(-Math.PI * 0.24, Math.PI * 0.24, '#38bdf8', 2.6 * esc);
+    arco(Math.PI * 0.76, Math.PI * 1.24, '#38bdf8', 2.6 * esc);
+    arco(Math.PI * 0.26, Math.PI * 0.74, esSaque ? '#a3e635' : '#f472b6', 3.2 * esc);
+    ctx.fillStyle = 'rgba(248,250,252,0.85)';
+    ctx.strokeStyle = '#0b1020';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(bx, by, Math.max(5, br * 0.22), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private dibujarHud(
     ctx: CanvasRenderingContext2D,
     match: TennisMatch,
@@ -1979,7 +2485,8 @@ export class Renderer2D {
 
     this.dibujarMarcador(ctx, match, u, W);
     this.dibujarPanelesJugador(ctx, match, arcade, u, W, H);
-    if (match.phase === 'serving') {
+    const enFaseRetro = this.vistaFases !== null && this.vistaFases.fase !== 'en_juego';
+    if (match.phase === 'serving' && !enFaseRetro) {
       this.dibujarRedondelSaque(ctx, match, u);
     }
     this.dibujarPresion(ctx, match, u);

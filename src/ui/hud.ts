@@ -48,7 +48,7 @@ export class MatchHUD {
     this.callbacks = callbacks;
     this.root.innerHTML = `
       <div class="hud-mando-pill" data-ref="mando" aria-live="polite">
-        <span class="hud-mando-luz"></span><span>RATÓN / TÁCTIL · ARRASTRA PARA CARGAR · TOCA LA BOLA PARA EFECTO</span>
+        <span class="hud-mando-luz"></span><span>RATÓN / TÁCTIL · FASE 1: ARRASTRA ATRÁS · FASE 2: TOCA LA BOLA</span>
       </div>
       <div class="hud-botones">
         <button type="button" class="hud-mini-btn" data-ref="retar" title="Ojo de Halcón (C)">Ojo de Halcón</button>

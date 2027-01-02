@@ -36,6 +36,22 @@ export interface ResultadoRankedOnline {
   delta: number;
 }
 
+/** Estado de la fase Retro Slam activa en el servidor online (null si no hay pausa). */
+export interface EstadoFaseOnline {
+  asiento: 0 | 1;
+  fase: 'apuntar' | 'impacto';
+  tipo: 'golpe' | 'saque';
+  duracion?: number;
+  factorRadio?: number;
+  clutch?: boolean;
+}
+
+/** Acción de fase que envía el cliente al servidor online. */
+export type AccionFaseOnline =
+  | { t: 'fase_accion'; accion: 'apuntar'; potencia: number; direccion: number }
+  | { t: 'fase_accion'; accion: 'impacto'; efecto: 'flat' | 'topspin' | 'slice' | 'lob' | 'drop' }
+  | { t: 'fase_accion'; accion: 'fallo' };
+
 export type MensajeOnline =
   | {
       t: 'bienvenido';
@@ -62,6 +78,7 @@ export type MensajeOnline =
       asientos: string[];
     }
   | { t: 'estado'; sec: number; estado: SnapshotPartido }
+  | { t: 'fase'; estado: EstadoFaseOnline | null }
   | {
       t: 'fin';
       ganador: 0 | 1;

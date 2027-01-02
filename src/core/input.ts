@@ -45,6 +45,18 @@ export interface IndicadorPointer {
   swipeUp: boolean;
 }
 
+/** Gesto puntero bruto para el sistema de fases Retro Slam (coordenadas normalizadas 0..1). */
+export interface GestoPointerFase {
+  presionado: boolean;
+  inicio: boolean;
+  fin: boolean;
+  cancelado: boolean;
+  inicioX: number;
+  inicioY: number;
+  x: number;
+  y: number;
+}
+
 interface TapPendiente {
   shot: ShotType;
   aimX: number;
@@ -99,6 +111,28 @@ export class InputManager {
   private tapPendiente: TapPendiente | null = null;
   private approachTimer = 0;
 
+  // Modo fases Retro Slam: captura el puntero en bruto sin disparar golpes en tiempo real.
+  private modoFases = false;
+  private fPtrId: number | null = null;
+  private fDown = false;
+  private fDownEdge = false;
+  private fUpEdge = false;
+  private fCancelEdge = false;
+  private fStartX = 0.5;
+  private fStartY = 0.5;
+  private fX = 0.5;
+  private fY = 0.5;
+  private fUltimoGesto: GestoPointerFase = {
+    presionado: false,
+    inicio: false,
+    fin: false,
+    cancelado: false,
+    inicioX: 0.5,
+    inicioY: 0.5,
+    x: 0.5,
+    y: 0.5,
+  };
+
   // Último indicador para dibujar en el canvas.
   private indicador: IndicadorPointer = {
     active: false,
@@ -134,6 +168,48 @@ export class InputManager {
 
   getIndicadorPointer(): IndicadorPointer {
     return this.indicador;
+  }
+
+  /** Activa/desactiva el modo de fases (solo partidas offline con jugador humano). */
+  setModoFases(activo: boolean): void {
+    if (this.modoFases === activo) return;
+    this.modoFases = activo;
+    this.resetGestoFases();
+    this.tapPendiente = null;
+    this.pointerId = null;
+    this.ptrDown = false;
+    this.ptrCharging = false;
+    this.ptrSwipeUp = false;
+    this.ptrApproach = false;
+    this.approachTimer = 0;
+    this.actualizarIndicador();
+    this.indicador.active = false;
+  }
+
+  getGestoFases(): GestoPointerFase {
+    return this.fUltimoGesto;
+  }
+
+  private resetGestoFases(): void {
+    this.fPtrId = null;
+    this.fDown = false;
+    this.fDownEdge = false;
+    this.fUpEdge = false;
+    this.fCancelEdge = false;
+    this.fStartX = 0.5;
+    this.fStartY = 0.5;
+    this.fX = 0.5;
+    this.fY = 0.5;
+    this.fUltimoGesto = {
+      presionado: false,
+      inicio: false,
+      fin: false,
+      cancelado: false,
+      inicioX: 0.5,
+      inicioY: 0.5,
+      x: 0.5,
+      y: 0.5,
+    };
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -239,7 +315,59 @@ export class InputManager {
     };
   }
 
+  private fasePointerDown(e: PointerEvent): void {
+    if (!this.enabled || this.fPtrId !== null) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try {
+      this.attachedElement?.setPointerCapture(e.pointerId);
+    } catch {
+      // Algunos navegadores no permiten capturar si el puntero ya se liberó.
+    }
+    const { nx, ny } = this.coordenadasCanvas(e);
+    this.fPtrId = e.pointerId;
+    this.fDown = true;
+    this.fDownEdge = true;
+    this.fCancelEdge = false;
+    this.fStartX = nx;
+    this.fStartY = ny;
+    this.fX = nx;
+    this.fY = ny;
+  }
+
+  private fasePointerMove(e: PointerEvent): void {
+    if (!this.enabled || this.fPtrId !== e.pointerId || !this.fDown) return;
+    e.preventDefault();
+    const { nx, ny } = this.coordenadasCanvas(e);
+    this.fX = nx;
+    this.fY = ny;
+  }
+
+  private fasePointerUp(e: PointerEvent, cancelado: boolean): void {
+    if (this.fPtrId !== e.pointerId || !this.fDown) return;
+    if (!cancelado) e.preventDefault();
+    const el = this.attachedElement;
+    try {
+      if (el?.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    } catch {
+      // captura ya liberada
+    }
+    if (!cancelado) {
+      const { nx, ny } = this.coordenadasCanvas(e);
+      this.fX = nx;
+      this.fY = ny;
+    }
+    this.fPtrId = null;
+    this.fDown = false;
+    if (cancelado) this.fCancelEdge = true;
+    else this.fUpEdge = true;
+  }
+
   private readonly onPointerDown = (e: PointerEvent): void => {
+    if (this.modoFases) {
+      this.fasePointerDown(e);
+      return;
+    }
     if (!this.enabled || this.pointerId !== null) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
@@ -269,6 +397,10 @@ export class InputManager {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
+    if (this.modoFases) {
+      this.fasePointerMove(e);
+      return;
+    }
     if (!this.enabled || this.pointerId !== e.pointerId || !this.ptrDown) return;
     e.preventDefault();
     const el = this.attachedElement;
@@ -365,8 +497,21 @@ export class InputManager {
     this.indicador.active = false;
   }
 
-  private readonly onPointerUp = (e: PointerEvent): void => this.finalizarPointer(e, false);
-  private readonly onPointerCancel = (e: PointerEvent): void => this.finalizarPointer(e, true);
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (this.modoFases) {
+      this.fasePointerUp(e, false);
+      return;
+    }
+    this.finalizarPointer(e, false);
+  };
+
+  private readonly onPointerCancel = (e: PointerEvent): void => {
+    if (this.modoFases) {
+      this.fasePointerUp(e, true);
+      return;
+    }
+    this.finalizarPointer(e, true);
+  };
 
   private readonly onContextMenu = (e: Event): void => {
     e.preventDefault();
@@ -379,6 +524,7 @@ export class InputManager {
     this.ptrDown = false;
     this.ptrCharging = false;
     this.tapPendiente = null;
+    this.resetGestoFases();
     this.actualizarIndicador();
     this.indicador.active = false;
   };
@@ -419,12 +565,28 @@ export class InputManager {
       this.ptrDown = false;
       this.ptrCharging = false;
       this.approachTimer = 0;
+      this.resetGestoFases();
       this.actualizarIndicador();
       this.indicador.active = false;
     }
   }
 
   poll(): GameInputState {
+    if (this.modoFases) {
+      this.fUltimoGesto = {
+        presionado: this.fDown,
+        inicio: this.fDownEdge,
+        fin: this.fUpEdge,
+        cancelado: this.fCancelEdge,
+        inicioX: this.fStartX,
+        inicioY: this.fStartY,
+        x: this.fX,
+        y: this.fY,
+      };
+      this.fDownEdge = false;
+      this.fUpEdge = false;
+      this.fCancelEdge = false;
+    }
     const pulsada = (accion: AccionTeclado): boolean =>
       teclasConAlternativas(accion, this.teclas[accion]).some((c) => this.keys.has(c));
     const acabaDePulsar = (accion: AccionTeclado): boolean =>

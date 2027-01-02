@@ -106,6 +106,21 @@ export interface MatchEvent {
   won?: boolean;
 }
 
+export interface OpcionesSaqueFase {
+  potencia: number;
+  objetivoX: number;
+  objetivoY: number;
+}
+
+export interface OpcionesGolpeFase {
+  shotType: ShotType;
+  aimX: number;
+  aimY: number;
+  potencia: number;
+  calidad?: TimingQuality;
+  fallo?: boolean;
+}
+
 export function formatTennisPoints(
   points: [number, number],
   isTiebreak: boolean,
@@ -839,6 +854,7 @@ export class TennisMatch {
     shotType: ShotType,
     quality: TimingQuality,
     valorNormalizado?: number,
+    opcionesFase?: OpcionesSaqueFase,
   ): void {
     this.phase = 'rally';
     this.timingHud.visible = false;
@@ -911,30 +927,40 @@ export class TennisMatch {
       Math.max(0.55, preFactor * (0.9 + 0.2 * confianzaSaque));
     const spreadEfectivo =
       riskSpread * balanceDebug.dispersionGolpe * (1 + presionDireccion * 0.8);
-    let aimX = clamp(
-      boxCenterX + this.serveAimOffset + (this.rng() * 2 - 1) * spreadEfectivo,
-      boxMinX + 0.12,
-      boxMaxX - 0.12,
-    );
-    let aimY = sideSign * (COURT.SERVICE_Y - configSaque.MARGEN_SERVICIO);
+    const minBoxX = Math.min(boxMinX, boxMaxX);
+    const maxBoxX = Math.max(boxMinX, boxMaxX);
+    let aimX: number;
+    let aimY: number;
+    if (opcionesFase) {
+      // Saque del sistema por fases: objetivo exacto de la Fase 1, siempre dentro del cuadro.
+      aimX = clamp(opcionesFase.objetivoX, minBoxX + 0.2, maxBoxX - 0.2);
+      aimY = sideSign * clamp(Math.abs(opcionesFase.objetivoY), 1.6, COURT.SERVICE_Y - 0.35);
+    } else {
+      aimX = clamp(
+        boxCenterX + this.serveAimOffset + (this.rng() * 2 - 1) * spreadEfectivo,
+        boxMinX + 0.12,
+        boxMaxX - 0.12,
+      );
+      aimY = sideSign * (COURT.SERVICE_Y - configSaque.MARGEN_SERVICIO);
 
-    // Riesgo realista de falta: muy pronto/tarde o forzar dirección extrema sin precisión
-    const riesgoFalta =
-      (SAQUE.RIESGO_FALTA[quality] * configSaque.RIESGO_FALTA_MULT) /
-        Math.max(0.6, preFactor) +
-      presionDireccion * (quality === 'perfecto' ? 0.12 : 0.2) +
-      presionSaque * 0.55;
-    if (riesgoFalta > 0 && this.rng() < riesgoFalta) {
-      const forzarAncha = presionDireccion > 0.25 && this.rng() < 0.65;
-      if (!forzarAncha && (presionDireccion > 0.25 || this.rng() < 0.55)) {
-        aimY =
-          sideSign *
-          (COURT.SERVICE_Y + SAQUE.FALTA_LARGA_MIN + this.rng() * SAQUE.FALTA_LARGA_RANGO);
-      } else {
-        const lado = Math.sign(boxCenterX) || 1;
-        aimX =
-          lado *
-          (COURT.SINGLES_HALF_X + SAQUE.FALTA_ANCHA_MIN + this.rng() * SAQUE.FALTA_ANCHA_RANGO);
+      // Riesgo realista de falta: muy pronto/tarde o forzar dirección extrema sin precisión
+      const riesgoFalta =
+        (SAQUE.RIESGO_FALTA[quality] * configSaque.RIESGO_FALTA_MULT) /
+          Math.max(0.6, preFactor) +
+        presionDireccion * (quality === 'perfecto' ? 0.12 : 0.2) +
+        presionSaque * 0.55;
+      if (riesgoFalta > 0 && this.rng() < riesgoFalta) {
+        const forzarAncha = presionDireccion > 0.25 && this.rng() < 0.65;
+        if (!forzarAncha && (presionDireccion > 0.25 || this.rng() < 0.55)) {
+          aimY =
+            sideSign *
+            (COURT.SERVICE_Y + SAQUE.FALTA_LARGA_MIN + this.rng() * SAQUE.FALTA_LARGA_RANGO);
+        } else {
+          const lado = Math.sign(boxCenterX) || 1;
+          aimX =
+            lado *
+            (COURT.SINGLES_HALF_X + SAQUE.FALTA_ANCHA_MIN + this.rng() * SAQUE.FALTA_ANCHA_RANGO);
+        }
       }
     }
 
@@ -943,10 +969,14 @@ export class TennisMatch {
     const perfilSaque = SHOT_PROFILES[shotType];
     const receptorSaque: 0 | 1 = server.team === 0 ? 1 : 0;
     const factorEnergiaSaque = getEnergyFactor(server.stamina);
+    const factorPotenciaFase = opcionesFase
+      ? 0.82 + 0.26 * clamp(opcionesFase.potencia, 0, 1)
+      : 1;
     const speedScale =
       saqBonus *
       configSaque.VELOCIDAD *
       qualitySpeed *
+      factorPotenciaFase *
       this.getFactorVelocidadClutch(receptorSaque) *
       (shotType === 'flat'
         ? FISICA_BOLA.ESCALA_VELOCIDAD_SAQUE_PLANO
@@ -1695,6 +1725,7 @@ export class TennisMatch {
     charge: number,
     valorNormalizado?: number,
     porPotencia = false,
+    opcionesFase?: { sinRiesgo?: boolean; sinSobrecarga?: boolean; sinDesviacion?: boolean },
   ): void {
     this.registrarTiming(quality, valorNormalizado);
     const golpeRival = this.ball.shotType;
@@ -1713,14 +1744,15 @@ export class TennisMatch {
     const chargeBoost = porPotencia
       ? CARGA_GOLPE.VELOCIDAD_MIN + charge * CARGA_GOLPE.VELOCIDAD_EXTRA_MAX
       : 1 + charge * FISICA_BOLA.IMPULSO_VELOCIDAD_CARGA;
-    const sobrecarga = porPotencia
-      ? clamp(
-          (charge - CARGA_GOLPE.UMBRAL_SOBRECARGA) /
-            (1 - CARGA_GOLPE.UMBRAL_SOBRECARGA),
-          0,
-          1,
-        )
-      : 0;
+    const sobrecarga =
+      porPotencia && !opcionesFase?.sinSobrecarga
+        ? clamp(
+            (charge - CARGA_GOLPE.UMBRAL_SOBRECARGA) /
+              (1 - CARGA_GOLPE.UMBRAL_SOBRECARGA),
+            0,
+            1,
+          )
+        : 0;
 
     // Con carga directa la potencia manda; sin carga se conserva el ajuste por timing.
     const aimXAjustado = aimX * (porPotencia ? 1 : TIMING_GOLPE.ANGULO[quality]);
@@ -1736,8 +1768,9 @@ export class TennisMatch {
     const spread =
       ((dispersionBase + presion) * balanceDebug.dispersionGolpe) /
       Math.max(0.5, preFactor * contra * (0.86 + 0.28 * confianza));
-    let finalX = aimXAjustado + (this.rng() * 2 - 1) * spread * 0.55;
-    let finalY = aimYAjustado + (this.rng() * 2 - 1) * spread * 0.42;
+    const desviacion = opcionesFase?.sinDesviacion ? 0 : 1;
+    let finalX = aimXAjustado + (this.rng() * 2 - 1) * spread * 0.55 * desviacion;
+    let finalY = aimYAjustado + (this.rng() * 2 - 1) * spread * 0.42 * desviacion;
 
     // Riesgo realista de error: timing extremo o sobrecarga extrema de potencia.
     const riesgoBase = porPotencia ? 0 : TIMING_GOLPE.RIESGO_ERROR_NO_FORZADO[quality];
@@ -1746,10 +1779,12 @@ export class TennisMatch {
         ? (sobrecarga * CARGA_GOLPE.RIESGO_SOBRECARGA) / Math.max(0.55, preFactor)
         : 0;
     const riesgo =
-      ((riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor * contra) : 0) +
-        riesgoSobrecarga) *
-      (1.25 - 0.5 * confianza) *
-      (1 + presion * 1.5);
+      opcionesFase?.sinRiesgo
+        ? 0
+        : ((riesgoBase > 0 ? riesgoBase / Math.max(0.55, preFactor * contra) : 0) +
+            riesgoSobrecarga) *
+          (1.25 - 0.5 * confianza) *
+          (1 + presion * 1.5);
     if (riesgo > 0 && this.rng() < riesgo) {
       const ladoFondo = actor.team === 0 ? -1 : 1;
       if (this.rng() < 0.55) {
@@ -1922,6 +1957,43 @@ export class TennisMatch {
       shake: this.cameraShake,
       flash: isCinematic,
     });
+  }
+
+  /**
+   * Golpe resuelto por el sistema de fases (Retro Slam, Fase 1 + Fase 2).
+   * Con acierto usa la potencia y dirección exactas elegidas; con fallo sale un
+   * golpe débil y desviado para reanudar el partido sin bloquearlo.
+   */
+  ejecutarGolpeFases(opciones: OpcionesGolpeFase): boolean {
+    const actor = this.getHumanActor();
+    if (!actor || this.phase !== 'rally' || !this.ball.inPlay) return false;
+    const fallo = Boolean(opciones.fallo);
+    const potencia = clamp(opciones.potencia, 0, 1);
+    const calidad: TimingQuality = opciones.calidad ?? (fallo ? 'muy_tarde' : 'perfecto');
+    actor.charge = fallo ? clamp(potencia * 0.35, 0, 1) : potencia;
+    actor.charging = false;
+    actor.isPowerShot = false;
+    actor.chargeShotType = opciones.shotType;
+    this.executeRallyShot(
+      actor,
+      opciones.shotType,
+      opciones.aimX,
+      opciones.aimY,
+      calidad,
+      actor.charge,
+      fallo ? undefined : 0,
+      !fallo,
+      fallo
+        ? undefined
+        : { sinRiesgo: true, sinSobrecarga: true, sinDesviacion: true },
+    );
+    actor.charge = 0;
+    actor.charging = false;
+    actor.isPowerShot = false;
+    this.bufferGolpe = null;
+    this.timingHud.visible = false;
+    this.phase = 'rally';
+    return true;
   }
 
   private handleServeFault(isNet: boolean): void {

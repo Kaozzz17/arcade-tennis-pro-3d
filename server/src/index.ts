@@ -15,6 +15,11 @@
  */
 
 import { MATCH_FORMATS, QUICK_MATCH_PRESETS } from '../../src/core/constants';
+import {
+  SistemaFasesRetro,
+  debeCongelarGolpeParaActor,
+  normalizarEfectoFase,
+} from '../../src/engine/fasesRetro';
 import { PartidaArcade } from '../../src/engine/partidaArcade';
 import { formatScoreSummary } from '../../src/engine/partido';
 import { crearRngSemilla, crearSnapshotPartido } from '../../src/engine/sincronizacion';
@@ -29,6 +34,7 @@ import type {
   SnapshotPartido,
   SurfaceId,
 } from '../../src/types/game';
+import type { EstadoFaseOnline } from '../../src/types/online';
 
 export interface Env {
   SALA: DurableObjectNamespace;
@@ -328,6 +334,9 @@ export class SalaPartida implements DurableObject {
   private readonly pendientes: [Set<string>, Set<string>] = [new Set(), new Set()];
   private readonly ventanaMensajes: [number[], number[]] = [[], []];
   private resultadoEnviado = false;
+  private readonly fases = new SistemaFasesRetro();
+  private faseAsiento: 0 | 1 | null = null;
+  private faseInicioImpactoMs = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -473,6 +482,9 @@ export class SalaPartida implements DurableObject {
     if (this.estado === 'jugando' && this.ultimoSnapshot) {
       this.enviarA(servidor, { t: 'estado', sec: this.secuencia, estado: this.ultimoSnapshot });
     }
+    if (this.estado === 'jugando' && this.faseAsiento !== null) {
+      this.enviarA(servidor, { t: 'fase', estado: this.estadoFaseOnline() });
+    }
     if (this.estado === 'espera') {
       this.comprobarInicio();
     }
@@ -524,7 +536,7 @@ export class SalaPartida implements DurableObject {
       return;
     }
     if (t === 'input') {
-      if (this.estado !== 'jugando') return;
+      if (this.estado !== 'jugando' || this.faseAsiento !== null) return;
       const entrada = sanitizarEntrada(msg.input);
       if (!entrada) return;
       this.entradas[asiento] = entrada;
@@ -533,6 +545,136 @@ export class SalaPartida implements DurableObject {
         if (entrada[campo]) pendientes.add(campo);
       }
       return;
+    }
+    if (t === 'fase_accion') {
+      this.alRecibirAccionFase(asiento, msg);
+      return;
+    }
+  }
+
+  private estadoFaseOnline(): EstadoFaseOnline | null {
+    if (this.faseAsiento === null) return null;
+    const estado: EstadoFaseOnline = {
+      asiento: this.faseAsiento,
+      fase: this.fases.fase === 'impacto' ? 'impacto' : 'apuntar',
+      tipo: this.fases.tipo,
+    };
+    if (this.fases.fase === 'impacto') {
+      estado.duracion = this.fases.duracion;
+      estado.factorRadio = this.fases.factorRadio;
+      estado.clutch = this.fases.clutch;
+    }
+    return estado;
+  }
+
+  private alRecibirAccionFase(asiento: 0 | 1, msg: Record<string, unknown>): void {
+    if (this.estado !== 'jugando' || !this.match) return;
+    if (this.faseAsiento !== asiento) return;
+    const accion = msg.accion;
+    if (accion === 'apuntar') {
+      if (this.fases.fase !== 'apuntar') return;
+      if (typeof msg.potencia !== 'number' || !Number.isFinite(msg.potencia)) return;
+      if (typeof msg.direccion !== 'number' || !Number.isFinite(msg.direccion)) return;
+      const potencia = limitar(msg.potencia, 0, 1);
+      const direccionVisual = limitar(msg.direccion, -1, 1);
+      // El invitado ve la pista girada 180°: su izquierda/derecha visual se invierte en el mundo canónico.
+      const direccion = asiento === 0 ? direccionVisual : -direccionVisual;
+      if (!this.fases.aplicarApuntado(this.match.match, potencia, direccion)) return;
+      this.faseInicioImpactoMs = Date.now();
+      this.transmitir({ t: 'fase', estado: this.estadoFaseOnline() });
+      return;
+    }
+    if (accion === 'impacto' || accion === 'fallo') {
+      if (this.fases.fase !== 'impacto') return;
+      const esSaque = this.fases.tipo === 'saque';
+      const efectoBruto =
+        typeof msg.efecto === 'string' ? (msg.efecto as ShotType) : 'flat';
+      const efecto = normalizarEfectoFase(efectoBruto, esSaque);
+      this.resolverFaseImpactoOnline(accion === 'fallo', efecto);
+    }
+  }
+
+  private resolverFaseImpactoOnline(fallo: boolean, efecto: ShotType): void {
+    if (!this.match || this.fases.fase !== 'impacto') return;
+    const resultado = this.fases.resolverImpactoOnline(efecto, fallo);
+    this.faseAsiento = null;
+    this.faseInicioImpactoMs = 0;
+    this.transmitir({ t: 'fase', estado: null });
+    if (!resultado) return;
+    if (resultado.tipo === 'saque') {
+      this.match.ejecutarSaqueFases(resultado.shot, {
+        potencia: resultado.potencia,
+        objetivoX: resultado.saqueObjetivoX ?? resultado.aimX,
+        objetivoY: resultado.saqueObjetivoY ?? resultado.aimY,
+      });
+    } else {
+      this.match.ejecutarGolpeFases({
+        shotType: resultado.shot,
+        aimX: resultado.aimX,
+        aimY: resultado.aimY,
+        potencia: resultado.potencia,
+        calidad: resultado.calidad,
+        fallo: resultado.fallo,
+      });
+    }
+    this.emitirSnapshotActual();
+  }
+
+  private iniciarFaseOnline(
+    asiento: 0 | 1,
+    tipo: 'golpe' | 'saque',
+    actor: Parameters<typeof debeCongelarGolpeParaActor>[1],
+  ): void {
+    if (!this.match) return;
+    this.fases.iniciarFase1(this.match.match, tipo, actor);
+    this.faseAsiento = asiento;
+    this.faseInicioImpactoMs = 0;
+    this.entradas[0] = entradaNeutral();
+    this.entradas[1] = entradaNeutral();
+    this.pendientes[0].clear();
+    this.pendientes[1].clear();
+    this.transmitir({ t: 'fase', estado: this.estadoFaseOnline() });
+  }
+
+  private detectarFaseOnline(): boolean {
+    if (this.faseAsiento !== null || !this.match) return this.faseAsiento !== null;
+    const partido = this.match.match;
+    if (partido.phase === 'serving') {
+      const server = partido.getServerActor();
+      if (server.controller === 'human') {
+        const asiento: 0 | 1 = server.team === 0 ? 0 : 1;
+        this.iniciarFaseOnline(asiento, 'saque', server);
+        return true;
+      }
+      return false;
+    }
+    if (partido.phase === 'rally') {
+      for (const actor of partido.actors) {
+        if (actor.controller !== 'human') continue;
+        if (debeCongelarGolpeParaActor(partido, actor)) {
+          const asiento: 0 | 1 = actor.team === 0 ? 0 : 1;
+          this.iniciarFaseOnline(asiento, 'golpe', actor);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private emitirSnapshotActual(): void {
+    if (!this.match) return;
+    const partido = this.match.match;
+    const eventos = this.match
+      .drainEvents()
+      .filter((ev) => TIPOS_EVENTO.has(ev.type))
+      .map((ev) => ({ ...ev })) as EventoRed[];
+    this.eventosPendientes.push(...eventos);
+    const snapshot = crearSnapshotPartido(partido, this.eventosPendientes.splice(0));
+    this.ultimoSnapshot = snapshot;
+    this.secuencia += 1;
+    this.transmitir({ t: 'estado', sec: this.secuencia, estado: snapshot });
+    if (partido.phase === 'match_over') {
+      void this.finalizarPartida();
     }
   }
 
@@ -591,6 +733,9 @@ export class SalaPartida implements DurableObject {
     this.entradas[1] = entradaNeutral();
     this.pendientes[0].clear();
     this.pendientes[1].clear();
+    this.fases.reiniciar();
+    this.faseAsiento = null;
+    this.faseInicioImpactoMs = 0;
     this.ultimoTick = Date.now();
     this.transmitir({
       t: 'inicio',
@@ -615,8 +760,22 @@ export class SalaPartida implements DurableObject {
   private tick(): void {
     if (!this.match || this.estado !== 'jugando') return;
     const ahora = Date.now();
+    // Parada total: mientras hay una fase activa el partido no avanza ni corre el reloj.
+    if (this.faseAsiento !== null) {
+      this.ultimoTick = ahora;
+      if (
+        this.fases.fase === 'impacto' &&
+        this.faseInicioImpactoMs > 0 &&
+        ahora - this.faseInicioImpactoMs > this.fases.duracion * 1000 + 600
+      ) {
+        this.resolverFaseImpactoOnline(true, 'flat');
+      }
+      return;
+    }
     const dt = limitar((ahora - this.ultimoTick) / 1000, 0.01, 0.05);
     this.ultimoTick = ahora;
+    // Antes de simular: si saca un humano, se congela en Fase 1 en vez de sacar en tiempo real.
+    if (this.detectarFaseOnline()) return;
     const in0 = this.consumirEntrada(0);
     const in1Local = this.consumirEntrada(1);
     // El invitado ve la pista girada 180°: sus ejes se invierten en el mundo del host.
@@ -626,18 +785,10 @@ export class SalaPartida implements DurableObject {
       moveY: -in1Local.moveY,
     };
     this.match.step(dt, in0, in1);
-    const partido = this.match.match;
-    const eventos = this.match
-      .drainEvents()
-      .filter((ev) => TIPOS_EVENTO.has(ev.type))
-      .map((ev) => ({ ...ev })) as EventoRed[];
-    this.eventosPendientes.push(...eventos);
-    const snapshot = crearSnapshotPartido(partido, this.eventosPendientes.splice(0));
-    this.ultimoSnapshot = snapshot;
-    this.secuencia += 1;
-    this.transmitir({ t: 'estado', sec: this.secuencia, estado: snapshot });
-    if (partido.phase === 'match_over') {
-      void this.finalizarPartida();
+    this.emitirSnapshotActual();
+    if (this.estado === 'jugando' && this.match && this.match.match.phase !== 'match_over') {
+      // Tras el paso, si la bola ya llegó a un jugador humano, se congela en Fase 1.
+      this.detectarFaseOnline();
     }
   }
 
@@ -652,7 +803,11 @@ export class SalaPartida implements DurableObject {
     if (!this.match || this.resultadoEnviado || !this.sala) return;
     this.resultadoEnviado = true;
     this.detenerTemporizador();
+    this.faseAsiento = null;
+    this.faseInicioImpactoMs = 0;
+    this.fases.reiniciar();
     this.estado = 'fin';
+    this.transmitir({ t: 'fase', estado: null });
     const summary = this.match.match.buildSummary();
     const ganador: 0 | 1 = summary.score.winnerTeam ?? 0;
     const marcador = formatScoreSummary(summary.score);

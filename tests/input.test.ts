@@ -126,6 +126,35 @@ describe('controles pointer (ratón y táctil)', () => {
     expect(input.poll().flatReleased).toBe(true);
   });
 
+  it('en modo fases expone el gesto bruto sin disparar golpes en tiempo real', () => {
+    const { input, pointer } = crearEntornoPointer();
+    input.setModoFases(true);
+    pointer('pointerdown', 320, 300);
+    pointer('pointermove', 400, 340, 1);
+    const estado = input.poll();
+    const gesto = input.getGestoFases();
+    expect(gesto.presionado).toBe(true);
+    expect(gesto.inicio).toBe(true);
+    expect(gesto.inicioX).toBeCloseTo(0.5, 5);
+    expect(gesto.x).toBeGreaterThan(0.5);
+    expect(gesto.y).toBeGreaterThan(gesto.inicioY);
+    expect(estado.flatHeld).toBe(false);
+    expect(estado.ratonGolpe).toBe(false);
+
+    pointer('pointerup', 400, 340);
+    input.poll();
+    const fin = input.getGestoFases();
+    expect(fin.presionado).toBe(false);
+    expect(fin.fin).toBe(true);
+    expect(fin.inicio).toBe(false);
+    expect(fin.x).toBeGreaterThan(0.5);
+
+    // Al desactivar el modo fases se limpia el gesto y vuelve el comportamiento normal.
+    input.setModoFases(false);
+    expect(input.getGestoFases().presionado).toBe(false);
+    expect(input.getGestoFases().fin).toBe(false);
+  });
+
   it('ignora por completo el gamepad aunque el navegador exponga un mando pulsado', () => {
     const botones = Array.from({ length: 16 }, () => ({ pressed: true, value: 1 }));
     vi.stubGlobal('navigator', {
